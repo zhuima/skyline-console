@@ -25,8 +25,32 @@ function deploymentPhase(n){
   if(state==='wait call-back'||state==='deploy wait')return ['busy','等待步骤结果','等待装机代理报告当前步骤的执行结果。'];
   return ['busy','部署准备','Ironic 正在检查部署参数并准备启动环境。'];
 }
+const provisionHints={
+  available:{
+    meaning:'可申请装机，不代表系统已安装或能登录。',
+    check:'请先核对镜像、系统盘和装机网卡。',
+    next:'部署系统'
+  },
+  manageable:{
+    meaning:'已纳入管理，可巡检和修改配置，暂不能装机。',
+    check:'若启用自动清理，切换时可能擦除磁盘数据。',
+    next:'设为可部署'
+  }
+};
 a.provisionLabel=function(value,node,list){
-  if(!a.hasDeployment(node))return a.provisioningState[value]||value||'—';
+  if(!a.hasDeployment(node)){
+    const label=a.provisioningState[value]||value||'—';
+    if(!Object.hasOwn(provisionHints,value))return label;
+    const hint=provisionHints[value];
+    const next=node?.maintenance?'节点处于维护模式，请先确认维护原因。':
+      '下一步　管理状态 → '+hint.next;
+    const title=el('div',null,el('strong',null,label+'（'+value+'）'),
+      el('div',null,hint.meaning),!node?.maintenance&&el('div',null,hint.check),
+      el('div',{className:'bm-provision-next'},next));
+    // Use the existing Ant Design tooltip portal outside the scrollable table.
+    return el(r(227).default,{title,trigger:['hover','focus'],color:'#21344e',overlayClassName:'bm-provision-tip'},
+      el('span',{className:'bm-provision-hint',tabIndex:0},label));
+  }
   const [status,title]=deploymentPhase(node);
   const props={className:'bm-install-state '+status};
   if(!list)return el('span',props,title);

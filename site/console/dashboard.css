@@ -16,6 +16,11 @@
   .bm-bmc-card .bp-mini [role="status"]{overflow-wrap:normal}
 }
 /* Ironic deployment, shared by node list, summary and detail timeline. */
+.bm-provision-hint{cursor:help;text-decoration:underline dotted #8a9aad;text-underline-offset:4px}
+.bm-provision-hint:focus-visible{outline:2px solid #528fea;outline-offset:3px}
+.ant-tooltip.bm-provision-tip{max-width:min(320px,calc(100vw - 24px))}
+.bm-provision-tip .ant-tooltip-inner{padding:10px 14px;font-size:13px;line-height:1.65;text-wrap:pretty}
+.bm-provision-tip .bm-provision-next{color:#c7e5ff;margin-top:6px;border-top:1px solid #ffffff36;padding-top:6px}
 .bm-install-state{display:inline-flex;align-items:center;gap:6px;color:#175dbb;font-weight:550;line-height:20px}
 .bm-install-state::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
 .bm-install-state.done{color:#087651}
