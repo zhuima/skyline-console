@@ -124,3 +124,5 @@
 -  `E2E - 列表页操作 <../docs/zh/test/3-2-E2E-table-operation.md>`__
 -  `E2E - 详情页操作 <../docs/zh/test/3-3-E2E-detail-operation.md>`__
 -  `E2E - 资源操作 <../docs/zh/test/3-4-E2E-resource-operation.md>`__
+
+`裸机管理扩展与离线测试 <./site/README.md>`__

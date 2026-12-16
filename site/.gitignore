@@ -1,0 +1,26 @@
+# Local deployment output and private material
+/build/
+/private/
+/out/
+*.local.json
+*.local.yml
+*.local.yaml
+.env
+.env.*
+*.pem
+*.p12
+*.key
+**/.ssh/
+**/.venv/
+**/node_modules/
+**/__pycache__/
+*.pyc
+*.db
+*.sqlite*
+*.log
+**/credentials/
+**/clouds.yaml
+**/known_hosts
+**/id_ed25519
+**/id_rsa
+*.zip

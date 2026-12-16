@@ -2,6 +2,8 @@
 Skyline (OpenStack Modern Dashboard)
 ====================================
 
+`Bare metal integration / 裸机管理扩展 <./site/README.md>`__
+
 .. image:: https://governance.openstack.org/tc/badges/skyline-console.svg
 
 .. Change things from this point on

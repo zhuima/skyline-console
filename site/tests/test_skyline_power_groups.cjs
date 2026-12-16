@@ -1,0 +1,100 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const src=fs.readFileSync(path.join(__dirname,'skyline-power-history.js'),'utf8');
+const core=src.slice(src.indexOf('const names='),src.indexOf('function Steps('));
+const {operations,reconcile,describe,boardFor,acceptArchive,facts,rebuild}=new Function('a','duration','safeText','timestamp',core+
+  ';return {operations,reconcile,describe,boardFor,acceptArchive,facts,rebuild}')({},String,String,String);
+const node={uuid:'abc',name:'test-node',power_state:'power on',target_power_state:null};
+const now=Date.now(),req='req-11111111-2222-3333-4444-111111111111',work='req-22222222-2222-3333-4444-222222222222';
+const e=(i,phase,action='',opts={})=>({node:node.uuid,time:new Date(now+i*1000).toISOString(),
+  power_phase:phase,power_action:action,request_id:['request','accepted'].includes(phase)?req:work,
+  source:phase==='accepted'?'Ironic API':'Ironic',message:phase,detail:'',...opts});
+const reboot='soft rebooting';
+const doc={events:[e(0,'request',reboot),e(1,'accepted'),e(2,'sent',reboot,{source:'Redfish'}),e(3,'ack','',{node:node.name,source:'Redfish'}),
+  e(4,'success',reboot,{node:'not-ours'}),e(5,'success','power off'),e(6,'success',reboot,{source:'硬件诊断'})].reverse()};
+const history=operations(doc,node);
+assert.equal(history.length,1);assert.equal(history[0].rows.length,4);
+assert.equal(history[0].action,reboot);
+assert.equal(reconcile({history},node,now+7000).status,'busy');
+assert.equal(reconcile({history},node,now+95000).status,'busy');
+assert.equal(reconcile({history},node,now+600001).status,'unknown');
+assert.equal(reconcile({history},{...node,target_power_state:'power on'},now+95000).status,'busy');
+doc.events.push(e(7,'success',reboot));
+const complete=operations(doc,node)[0];assert.equal(describe(complete,now+9000).status,'busy');
+assert.equal(describe(complete,now+9000).ms,9000);
+assert.equal(describe(complete,now+599999).step,3);
+assert.equal(describe(complete,now+600000).status,'unknown');
+assert.equal(describe(complete,now+600000).ms,null);
+assert.equal(describe(complete,now+600000).finishAt,null);
+assert.match(describe(complete,now+600000).rows.at(-1).desc,/电源确认用时 7.0 秒/);
+assert.equal(reconcile({history:[complete],pendingAt:now+15000},{...node,target_power_state:'power on'},now+16000).observed,true);
+assert.equal(reconcile({history:[complete],receipt:{at:now+8100,returned:now+8300,action:reboot,phase:'accepted',prev:req}},node,now+8700).local,true);
+doc.events.push(e(20,'request','power on',{request_id:work}),e(21,'accepted','',{request_id:work}),e(22,'failed','power on'));
+const result=operations(doc,node);assert.equal(result.length,2);
+assert.equal(describe(result[0],now).status,'fail');assert.equal(result[1].rows.length,5);
+const warn=operations({events:[e(0,'request',reboot),e(1,'accepted'),e(2,'warning','',{message:'HTTP 409'}),e(3,'success',reboot)]},node)[0];
+assert.equal(describe(warn,now).status,'unknown');
+assert.deepEqual(operations({events:[e(0,'sent'),e(2,'ack'),e(4,'success','power on')]},node),[]);
+console.log('PASS action boundaries, asynchronous worker IDs, stale target, warning, separate node, no unrelated deployment events');
+const board=boardFor(node.uuid);
+const first=[e(0,'request',reboot),e(1,'accepted'),e(2,'sent',reboot),e(3,'ack'),e(4,'success',reboot)];
+const page=(events,next=null,healthy=true)=>({generated_at:new Date().toISOString(),events,next,healthy});
+board.realtime=facts(page(first.map(row=>({...row,node:node.name}))),node,false);
+acceptArchive(board,node,page(first.slice(0,3),'a'),undefined);
+assert.equal(board.history.length,1);
+assert.equal(board.history[0].rows.length,5);
+assert.equal(board.history[0].rows.filter(row=>row.archived).length,3);
+const other=first.map(row=>({...row,node:node.name,time:new Date(Date.parse(row.time)-70000).toISOString()}));
+const old=first.map(row=>({...row,time:new Date(Date.parse(row.time)-172800000).toISOString()}));
+acceptArchive(board,node,page([...old,...other],'b'),'a');
+assert.equal(board.history.length,2);
+assert.notEqual(board.history[0].key,board.history[1].key);
+assert.equal(board.history[1].start,now-172800000);
+assert.equal(board.next,'b');
+acceptArchive(board,node,page(first,'a',false),undefined);
+assert.equal(board.next,'b');
+assert.match(board.archiveIssue,/有延迟/);
+board.realtime.clear();
+rebuild(board,node);
+assert.equal(board.history.length,2);
+assert.ok(board.history.every(op=>op.rows.length===5&&op.rows.every(r=>r.archived)));
+acceptArchive(board,node,page([]),'b');
+assert.equal(board.next,null);
+assert.equal(board.archiveIssue,'');
+assert.throws(()=>acceptArchive(board,node,page([],'b'),'b'));
+assert.equal(board.history.length,2);
+console.log('PASS historical deduplication, cursor retention, reused request ID, UUID-only archive, stale archive, real-time feed expiry');
+const iso=ms=>new Date(now+ms).toISOString();
+const boot={status:'verified',request_id:req,accepted_at:first[1].time,
+  shutdown_at:iso(8954),ssh_listen_at:iso(145377),multi_user_at:iso(147536)};
+const append=boots=>acceptArchive(board,node,{...page(first),boots});
+append([{...boot,request_id:work},{...boot,accepted_at:iso(1001)},{...boot,node:'different'}]);
+assert.equal(reconcile(board,node,now+180000).status,'busy');
+append([boot]);
+const verified=reconcile(board,node,now+180000);
+assert.equal(verified.status,'done');
+assert.equal(verified.ms,147536);
+assert.equal(verified.step,4);
+assert.equal(verified.finishAt,now+147536);
+assert.match(verified.clock,/2 分 27.5 秒/);
+assert.equal(verified.rows.length,8);
+assert.ok(verified.rows.every(r=>r.archived));
+assert.match(verified.rows.at(-2).desc,/2 分 25.4 秒/);
+assert.equal(describe(board.history[1],now+180000).status,'unknown');
+assert.equal(describe(board.history[0],now+8000).status,'busy');
+assert.equal(describe({...complete,action:'power on'},now+180000).status,'busy');
+assert.equal(describe({...complete,action:'power off'},now+180000).status,'done');
+assert.equal(describe({...complete,boot:{...boot,shutdown_at:iso(5000)}},now+180000)
+  .rows.findIndex(r=>r.phase==='shutdown'),4);
+for(const bad of [{ssh_listen_at:null},{multi_user_at:null},{ssh_listen_at:iso(-5000)},
+                   {multi_user_at:iso(600000)},{shutdown_at:iso(149000)}]){
+  assert.notEqual(describe({...complete,boot:{...boot,...bad}},now+180000).status,'done');
+}
+const seen={...boot,status:'observed',unavailable_at:iso(19000),ssh_observed_at:iso(163000)};
+const observed=describe({...complete,boot:seen},now+180000);
+assert.equal(observed.status,'unknown');
+assert.equal(observed.step,3);
+assert.equal(observed.rows.length,7);
+assert.match(observed.clock,/至 SSH 恢复 2 分 43.0 秒/);
+assert.equal(describe({...complete,boot:{...seen,unavailable_at:null}},now+180000).status,'busy');
+assert.equal(describe({...complete,boot:{...seen,status:'timeout'}},now+180000).status,'unknown');
+console.log('PASS measured OS boot, SSH-only, power-only, invalid times, scoped evidence, shutdown, timeout and ordering');
