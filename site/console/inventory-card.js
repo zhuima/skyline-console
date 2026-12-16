@@ -83,7 +83,10 @@ get inventoryCard() {
   const create = v.default.createElement;
   const {summaryBlockReason,SummaryInspect}=r(1558).default;
   const showAction=this.isAdminPage && node.uuid && node.driver==='redfish';
-  const reason=showAction && summaryBlockReason(node);
+  const blocked=showAction && summaryBlockReason(node);
+  const reason=blocked && ['available','active'].includes(node.provision_state) &&
+    !node.maintenance && !node.target_power_state && !node.target_provision_state
+    ? '当前状态不支持手动巡检。后台定期采集独立运行，无需切换节点状态。' : blocked;
   const action=showAction && create('span',{className:'bm-inventory-action'},
     reason ? create('button',{className:'ant-btn ant-btn-link',type:'button',disabled:true,title:reason},
       node.provision_state==='inspecting'?'带外巡检中…':'Redfish 带外巡检') :
@@ -99,7 +102,8 @@ get inventoryCard() {
     return Object.values(value).filter(Boolean).join(' · ');
   };
   const display = (label, value) => ({label, content: format(value)});
-  const physical = !!hardware.detail_for_summary_at;
+  const storageIncomplete = hardware.storage_status === 'controller_unavailable';
+  const physical = storageIncomplete || !!hardware.detail_for_summary_at;
   const summaryOnly = !physical && !!hardware.redfish_summary_at && !hardware.memory_modules?.length &&
     !hardware.drives?.length && !hardware.volumes?.length && !hardware.nics?.length;
   const collected = Date.parse(hardware.collected_at);
@@ -132,10 +136,40 @@ get inventoryCard() {
       )
     };
   };
+  const describeDrive = item => [
+    item.name || item.model, item.name && item.model !== item.name && item.model,
+    specs(capacity(item.capacity_bytes), item.media_type, item.protocol),
+    id('SN',item.serial_number), id('WWN',item.wwn)
+  ];
+  const describeVolume = item => [
+    item.name, specs(item.raid_type, capacity(item.capacity_bytes) || '容量待核验', quantity(item.member_count,'块','成员盘 ')),
+    ...(Array.isArray(item.member_serials) ? item.member_serials.map(sn => id('成员盘 SN',sn)) : []),
+    id('SN',item.serial_number), id('WWN',item.wwn)
+  ];
+  // Old OS-visible disks may be logical devices. Never add them to the
+  // chassis drive list or use the previous volumes as current evidence.
+  const storageHistory = [];
+  if (storageIncomplete && hardware.previous_storage) {
+    const previous = hardware.previous_storage;
+    const records = (items, label, describe) => Array.isArray(items) ? items.filter(Boolean).map((item,i) => {
+      const [name, ...lines] = describe(item);
+      return [specs(label+' '+(i+1),name), ...lines];
+    }) : [];
+    const rows = [...records(previous.drives,'历史磁盘',describeDrive),
+      ...records(previous.volumes,'历史逻辑卷',describeVolume)];
+    const time = Date.parse(previous.collected_at);
+    if (rows.length) storageHistory.push(components('历史存储',rows,'条历史记录',row=>row,
+      create('div',null,'仅供参考，不计入当前物理盘。',
+        create('div',null,'来源　'+format(previous.source)),
+        create('div',null,'时间　'+(Number.isFinite(time) ? stamp(time) : '—')))));
+  }
   return {
     title: '硬件资产',button:action,
     options: [
       ...(reason ? [{label:'巡检提示',content:create('span',{className:'bm-inspection-note',role:'status'},reason)}] : []),
+      ...(hardware.collection_status === 'waiting_for_power' ? [{label:'采集状态',content:create('span',{
+        className:'bm-inspection-note',role:'status'
+      },'关机时 BMC 未提供完整硬件明细。'+(hardware.collected_at?'当前显示历史快照。':'')+'检测到开机后自动补采。')}] : []),
       display('SN', hardware.serial_number),
       {label:'硬件 UUID',content:create('span',{style:{fontSize:12,overflowWrap:'anywhere'}},format(hardware.system_uuid))},
       display('厂商', hardware.manufacturer),
@@ -154,16 +188,13 @@ get inventoryCard() {
         specs(quantity(item.size_mib,'MiB'), item.memory_type, quantity(item.speed_mhz,'MHz')),
         specs(item.manufacturer, item.part_number), id('SN',item.serial_number)
       ]),
-      components(physical ? '物理磁盘' : '磁盘', hardware.drives, '块', item => [
-        item.name || item.model, item.name && item.model !== item.name && item.model,
-        specs(capacity(item.capacity_bytes), item.media_type, item.protocol),
-        id('SN',item.serial_number), id('WWN',item.wwn)
-      ]),
-      ...(hardware.volumes?.length ? [components('RAID 逻辑卷', hardware.volumes, '个', item => [
-        item.name, specs(item.raid_type, capacity(item.capacity_bytes) || '容量待核验', quantity(item.member_count,'块','成员盘 ')),
-        ...(item.member_serials || []).map(sn => id('成员盘 SN',sn)),
-        id('SN',item.serial_number), id('WWN',item.wwn)
-      ])] : []),
+      ...(storageIncomplete ? [{label:'存储提示',content:create('span',{
+        className:'bm-inspection-note',role:'status'
+      },'RAID 控制器未返回明细，当前仅展示机箱能识别的物理盘，无法确认 RAID 卷和全部成员盘。')}] : []),
+      components(physical ? '物理磁盘' : '磁盘', hardware.drives, '块', describeDrive),
+      ...(!storageIncomplete && hardware.volumes?.length ?
+        [components('RAID 逻辑卷', hardware.volumes, '个', describeVolume)] : []),
+      ...storageHistory,
       components(physical ? '物理网口' : '网卡', hardware.nics, '个', item => [
         item.name, id('MAC',item.mac_address),
         specs(quantity(item.max_speed_mbps,'Mbps','端口上限 '), quantity(item.speed_mbps,'Mbps'), item.link_status)

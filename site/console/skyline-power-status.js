@@ -37,7 +37,26 @@ const nodeFields=['power_state','target_power_state','provision_state',
   'target_provision_state','maintenance','last_error','deploy_step','provision_updated_at',
   'inspect_interface','inspection_finished_at'];
 const fields=['uuid',...nodeFields].join(',');
+function newerHardwareInventory(previous,incoming){
+  if(typeof incoming?.serial_number!=='string'||!incoming.serial_number.trim())return false;
+  // Manual ComputerSystem summaries can lack a hardware UUID. Never discard an
+  // established identity, even when the Ironic node UUID did not change.
+  for(const key of ['serial_number','system_uuid']){
+    if(previous?.[key] && String(previous[key]).toLowerCase()!==String(incoming[key]||'').toLowerCase())return false;
+  }
+  const stamp=value=>Date.parse(value)||0;
+  const summary=stamp(incoming.redfish_summary_at),oldSummary=stamp(previous?.redfish_summary_at);
+  const collected=stamp(incoming.collected_at),oldCollected=stamp(previous?.collected_at);
+  const attempted=stamp(incoming.last_attempted_at),oldAttempted=stamp(previous?.last_attempted_at);
+  if(summary<oldSummary || collected<oldCollected || attempted<oldAttempted)return false;
+  if(attempted>oldAttempted)return true;
+  // Parts can arrive in the same second as the summary.
+  return summary>oldSummary || collected>oldCollected ||
+    (summary>0 && incoming.detail_for_summary_at===incoming.redfish_summary_at &&
+      incoming.detail_for_summary_at!==previous?.detail_for_summary_at);
+}
 a.watchNodePower=function(owner){
+  let nextInventoryPoll=0;
   let timer,uuid,active=false,busy=false,stopped=false,failures=0,version=0,fastUntil=0;
   const current=()=>{
     const node=owner.store.detail;
@@ -57,6 +76,7 @@ a.watchNodePower=function(owner){
     if(uuid===node?.uuid && pending===active)return;
     if(uuid!==node?.uuid){
       uuid=node?.uuid; version++; failures=0; fastUntil=0;
+      nextInventoryPoll=Date.now()+15000;
     }
     active=pending;
     if(active)fastUntil=0;
@@ -76,12 +96,10 @@ a.watchNodePower=function(owner){
       ]).finally(()=>clearTimeout(timeout));
     }
     try {
-      // Ironic disallows updated_at in the field selector. Include extra in
-      // the normal poll only until the current Redfish detail snapshot arrives.
-      const hw=previous.extra?.hardware_inventory;
-      const pendingParts=previous.inspect_interface==='redfish-summary' && hw?.redfish_summary_at &&
-        hw.source==='Redfish' && hw.detail_for_summary_at!==hw.redfish_summary_at;
-      const data=await query(pendingParts?fields+',extra':fields);
+      // The controller can refresh any Redfish node independently of inspect.
+      // Piggyback on the status read, keeping two-second power polls small.
+      const withInventory=previous.driver==='redfish' && Date.now()>=nextInventoryPoll;
+      const data=await query(withInventory?fields+',extra':fields);
       if(!valid())return;
       if(data?.uuid!==uuid || !nodeFields.every(key=>Object.hasOwn(data,key)))
         throw new Error('Incomplete node status');
@@ -89,17 +107,16 @@ a.watchNodePower=function(owner){
       // A completion can arrive before extra was requested in this poll.
       const completed=data.inspection_finished_at && data.inspect_interface==='redfish-summary' &&
         previous.inspection_finished_at!==data.inspection_finished_at;
-      if(completed && !pendingParts){
+      if(completed && !withInventory){
         const inventory=await query('uuid,inspection_finished_at,extra');
         if(!valid())return;
         if(inventory?.uuid!==uuid || inventory.inspection_finished_at!==data.inspection_finished_at ||
             !inventory.extra?.hardware_inventory?.serial_number)throw new Error('Inventory not synchronized');
         data.extra=inventory.extra;
       }
+      if(withInventory || completed)nextInventoryPoll=Date.now()+15000;
       const incoming=data.extra?.hardware_inventory;
-      const detailsReady=pendingParts && incoming?.serial_number===hw.serial_number &&
-        incoming?.system_uuid===hw.system_uuid && incoming?.detail_for_summary_at===hw.redfish_summary_at;
-      const fetchAssets=completed || detailsReady;
+      const fetchAssets=(withInventory || completed) && newerHardwareInventory(previous.extra?.hardware_inventory,incoming);
       failures=0;
       if(fetchAssets || previous.bmPowerStale || nodeFields.some(key=>key==='deploy_step'
           ? JSON.stringify(previous[key])!==JSON.stringify(data[key]) : previous[key]!==data[key])){
@@ -107,7 +124,7 @@ a.watchNodePower=function(owner){
           const next={...previous};
           delete next.bmPowerStale;
           for(const key of nodeFields)next[key]=data[key];
-          if(fetchAssets)next.extra=data.extra;
+          if(fetchAssets)next.extra={...previous.extra,hardware_inventory:incoming};
           owner.store.detail=next;
         });
       }
