@@ -148,7 +148,20 @@ configure('basic', [
     ('className:k.default["breadcrumb-item"]},e.name):h.default.createElement(c.default.Item,',
      'className:k.default["breadcrumb-item"]},e.name,e.scopeLink&&h.default.createElement(m.Link,'
      '{to:e.scopeLink,style:{marginLeft:16,color:"#0a63cf",fontSize:12}},e.scopeLabel)):h.default.createElement(c.default.Item,'),
-    ('renderConsole(){return this.isAdminPage||this.isUserCenterPage?', 'renderConsole(){if(this.isAdminPage&&!this.props.rootStore.endpoints.nova)return null;return this.isAdminPage||this.isUserCenterPage?'),
+    # The stock console link redirects to the project network list on this site.
+    # Keep one role-appropriate way out of the separate personal-center layout.
+    ('renderConsole(){return this.isAdminPage||this.isUserCenterPage?',
+     '''renderConsole(){
+        const {endpoints,hasAdminPageRole}=this.props.rootStore;
+        if(endpoints.ironic){
+            if(!this.isUserCenterPage||hasAdminPageRole||!endpoints.neutron)return null;
+            return c.default.createElement(d.default,{type:"link",href:"/network/networks",
+                className:h.default["single-link"]},"返回网络管理");
+        }
+        if(this.isAdminPage&&!endpoints.nova)return null;
+        return this.isAdminPage||this.isUserCenterPage?'''),
+    ('t("Administrator"))}renderExtra(){',
+     'this.isUserCenterPage&&this.props.rootStore.endpoints.ironic?"返回首页":t("Administrator"))}renderExtra(){'),
 ])
 
 # Retain Skyline's admin route, menu and role guard. Replace its cloud-only overview.

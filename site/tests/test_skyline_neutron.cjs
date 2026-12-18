@@ -46,6 +46,29 @@ function load(id) {
 }
 const normalized = obj => JSON.parse(JSON.stringify(obj));
 const body = bundles.basic;
+// Exercise the two compiled header methods, including the personal-center exit.
+const headerStart=body.indexOf('renderConsole(){');
+const headerEnd=body.indexOf('renderExtra(){',headerStart);
+assert(headerStart>0 && headerEnd>headerStart);
+const Header=vm.runInNewContext('(class {' + body.slice(headerStart,headerEnd) + '})',{
+  c:{default:{createElement:(_,props,label)=>[props.href,label]}},
+  d:{},h:{default:{}},t:identity,
+});
+function headerLinks(adminPage,personal,admin,services){
+  const header=new Header();
+  header.props={rootStore:{hasAdminPageRole:admin,endpoints:services}};
+  header.isAdminPage=adminPage;
+  header.isUserCenterPage=personal;
+  return [header.renderConsole(),header.renderAdministrator()].filter(Boolean);
+}
+const serviceCatalog={ironic:true,nova:true,glance:true,neutron:true};
+assert.deepEqual(headerLinks(true,false,true,serviceCatalog),[]);
+assert.deepEqual(headerLinks(false,true,true,serviceCatalog),[['/base/overview-admin','返回首页']]);
+assert.deepEqual(headerLinks(false,true,false,serviceCatalog),[['/network/networks','返回网络管理']]);
+assert.deepEqual(headerLinks(false,false,false,serviceCatalog),[]);
+assert.deepEqual(headerLinks(false,false,true,serviceCatalog),[['/base/overview-admin','Administrator']]);
+assert.deepEqual(headerLinks(true,false,true,{nova:true}),[['/base/overview','Console']]);
+console.log('PASS: standalone header and role-specific personal center links');
 const begin = body.indexOf('get originMenu(){');
 const menu = vm.runInNewContext('({'+body.slice(begin,body.indexOf('get menu(){',begin))+'})',
   {j:load(1978),A:load(1987),N:{default:{t:identity}},D:{default:()=>[]}});
