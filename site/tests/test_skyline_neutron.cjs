@@ -80,6 +80,14 @@ endpoints.glance='test';
 routes.clear();
 menu.originMenu.forEach(visit);
 assert.notEqual(routes.get('compute'),routes.get('computeAdmin'));
+// The menu doubles as a route registry. Hiding the two sections must leave
+// their children reachable by URL and preserve project/admin policy checks.
+const showVM = process.env.SKYLINE_VM_NAV_ENABLED === '1';
+const sidebarKeys=()=>normalized(menu.originMenu.filter(item=>!item.sidebarHidden).map(item=>item.key));
+assert.deepEqual(sidebarKeys(),showVM ?
+  ['overviewAdmin','computeAdmin','compute','vmCatalog','/network','/identity'] :
+  ['overviewAdmin','computeAdmin','/network','/identity']);
+assert(bundles.base.includes('(D(0),D(201).Link,'+showVM+')},t="/base"'));
 const visibleKeys=key=>normalized(menu.originMenu.find(group=>group.key===key).children
   .filter(item=>!item.sidebarAlias).map(item=>item.key));
 assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),
@@ -98,7 +106,7 @@ for(const alias of scopeLinks) {
   assert.equal(main.scopeLink,alias.path);
   assert(!alias.hidden,'route registration must include alternate scopes');
 }
-assert(body.includes('if(e.sidebarAlias)return null;'));
+assert(body.includes('if(e.sidebarAlias||e.sidebarHidden)return null;'));
 assert(body.includes('e[1].sidebarAlias||e[1].key'));
 assert.equal(routes.get('instanceCreate'),'/compute/instance/create');
 assert(routes.get('instanceDetail').test('/compute/instance/detail/id-1'));
@@ -119,6 +127,7 @@ menu.isAdminPage=false;
 assert(menu.originMenu.some(item=>item.key==='computeAdmin'), 'admin can navigate back');
 menu.hasAdminPageRole=false;
 assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['compute','vmCatalog','/network']);
+assert.deepEqual(sidebarKeys(),showVM ? ['compute','vmCatalog','/network'] : ['/network']);
 assert.deepEqual(visibleKeys('compute'),['instance','keypair','serverGroup']);
 assert.deepEqual(visibleKeys('vmCatalog'),['image','flavor','instanceSnapshot']);
 assert.deepEqual(visibleKeys('/network'),['network','securityGroup','router','fip','port','networkTopo']);

@@ -15,6 +15,18 @@ python3 -B site/test.py
 
 当前扩展通过 [适配脚本](console/adapt-console.py) 将 JS 和 CSS 组合进 `skyline_console/static` 的副本。该目录的原始资源与 8.0.0 对应版本一致。构建前用 [SHA-256 清单](console-stock.json) 检查原始文件，随后校验压缩与未压缩内容。单独执行上游 `yarn build` 不会装配这些扩展。若升级上游资源，先复核适配位置和回归结果，再更新清单。
 
+## 云主机入口
+
+裸机管理界面默认隐藏「云主机」和「镜像与规格」。首页保留可部署裸机数量和网络快捷入口，跳过虚拟机容量查询。既有授权和直达地址继续生效。要恢复两个栏目，在构建前设置 `SKYLINE_VM_NAV_ENABLED=1`，并确认服务目录中同时有 Nova 和 Glance。构建与测试使用相同开关。
+
+```bash
+export SKYLINE_VM_NAV_ENABLED=1
+python3 -B site/build.py --out site/build/with-vm
+python3 -B site/test.py --out site/build/with-vm
+```
+
+[云主机操作](console/nova-actions.js)、[容量和配额](console/vm-capacity.js)、[控制台](console/novnc/vnc_lite.html) 和 [Web SSH](console/webssh/) 的实现保留在仓库中。Web SSH 仍由单独的 `SKYLINE_WEBSSH_ENABLED=1` 开关控制，需要[配套后端和授权配置](https://github.com/zhuima/skyline-apiserver/tree/master/site/webssh)。
+
 ## 功能入口
 
 | 功能 | 主要实现 |

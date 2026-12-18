@@ -1,5 +1,5 @@
 // Dashboard factory for the existing Skyline admin overview route.
-function createDashboard(React,Link) {
+function createDashboard(React,Link,vmNavigation=false) {
   const h=React.createElement;
   const listPath='/compute/baremetal-node-admin';
   const base='/api/openstack/regionone/ironic';
@@ -116,12 +116,13 @@ function createDashboard(React,Link) {
         const profile=await get('/api/openstack/skyline/api/v1/profile',opts);
         if(profile.endpoints?.ironic!==base || !profile.keystone_token)throw {status:403};
         const auth={'X-Auth-Token':profile.keystone_token};
-        if(profile.endpoints?.nova && window.siteVmCapacity){
+        const hasNova=!!(vmNavigation&&profile.endpoints?.nova&&profile.endpoints?.glance);
+        if(hasNova && window.siteVmCapacity){
           const seq=this.capacitySequence=(this.capacitySequence||0)+1;
           const ready=capacity=>{if(this.running&&this.capacitySequence===seq)this.setState({capacity});};
           window.siteVmCapacity.overview(profile).then(ready,()=>ready(null));
         }
-        if(this.running)this.setState({hasNova:!!(profile.endpoints?.nova&&profile.endpoints?.glance),
+        if(this.running)this.setState({hasNova,hasNetwork:!!profile.endpoints?.neutron,
           canCreateVM:profile.roles?.some(role=>['admin','manager','member'].includes(role.name))});
         // The node list is authoritative for all four counters. Event enrichment
         // must never hold the node table and counters behind a slow log request.
@@ -250,7 +251,7 @@ function createDashboard(React,Link) {
     }
     capacitySummary(){
       const {capacity:c,nodes,hasNova}=this.state;
-      if(!hasNova)return null;
+      if(!hasNova && !nodes)return null;
       const available=nodes?.filter(n=>n.provision_state==='available'&&!n.maintenance&&!isBusy(n));
       const alerts=available?.filter(alert).length;
       const fmt=window.siteVmCapacity?.fmt||String;
@@ -258,10 +259,15 @@ function createDashboard(React,Link) {
       const pending=c===undefined?'读取中…':'未获取到余量';
       const link=(text,to)=>h(Link,{to},text);
       const note=available?.length===0?'暂无空闲整机，不能新增裸机交付':alerts?alerts+' 台有硬件告警，交付前请核查':'可部署状态，不含维护或执行任务的设备';
+      const bareMetal=h('div',null,link('裸金属服务器',listPath),
+        h('strong',null,available?'可部署 '+available.length+' 台':'读取中…'),
+        h('small',{className:alerts||available?.length===0?'c-warn':''},note));
+      const network=this.state.hasNetwork?h('div',{className:'dh-hubs'},
+        link('VPC 网络与子网','/network/networks'),link('安全组','/network/security-group')):null;
+      if(!hasNova)return h('section',{className:'dh-capacity dh-bare-capacity','aria-label':'裸机可部署数量'},
+        bareMetal,network);
       return h('section',{className:'dh-capacity','aria-label':'计算资源余量'},
-        h('div',null,link('裸金属服务器',listPath),
-          h('strong',null,available?'可部署 '+available.length+' 台':'读取中…'),
-          h('small',{className:alerts||available?.length===0?'c-warn':''},note)),
+        bareMetal,
         h('div',null,link('虚拟化宿主机','/compute/hypervisors-admin'),
           h('strong',null,free?(c.hosts?free[0]+' vCPU · '+fmt(free[1],1024)+' GiB 内存':'暂无匹配的宿主机'):pending),
           h('small',null,free?(c.hosts?'可用 '+c.hosts+' 台 · 本地盘剩余 '+free[2]+' GiB':'请检查计算服务和 '+c.flavor+' 所需资源'):'以 Placement 库存为准')),
@@ -270,7 +276,7 @@ function createDashboard(React,Link) {
           h('small',null,c?.remaining!=null&&c.quotaMax!=null?'按 '+c.flavor+' 预计还可建 '+c.remaining+' 台':'以最终调度结果为准')),
         h('div',null,h('span',null,'常用配置'),
           h('div',{className:'dh-hubs'},link('镜像模板','/compute/image-admin'),link('资源规格','/compute/flavor-admin')),
-          h('div',{className:'dh-hubs'},link('VPC 网络与子网','/network/networks'),link('安全组','/network/security-group'))));
+          network));
     }
     render(){
       const {nodes,stamp,pending,error,expired}=this.state;

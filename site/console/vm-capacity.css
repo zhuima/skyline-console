@@ -9,6 +9,9 @@
 #bm-dashboard .dh-capacity .c-warn{color:#b54613}
 #bm-dashboard .dh-capacity small{color:#627690;font-size:12px}
 #bm-dashboard .dh-hubs{display:flex;gap:16px;flex-wrap:wrap}
+#bm-dashboard .dh-bare-capacity{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-block:12px}
+#bm-dashboard .dh-bare-capacity>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px}
+#bm-dashboard .dh-bare-capacity>div+div{padding:0;border:0}
 @media (max-width:1250px){#bm-dashboard .dh-capacity{grid-template-columns:1fr 1fr}
 #bm-dashboard .dh-capacity>div:nth-child(3){padding:0;border:0}}
 @media (max-width:590px){#bm-dashboard .dh-capacity{grid-template-columns:1fr}

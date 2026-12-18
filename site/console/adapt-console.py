@@ -1,12 +1,15 @@
 """Install the site-specific Console adjustments against the original 8.0.0 wheel."""
 from pathlib import Path
 import gzip
+import os
 import sys
 
 root=Path(__file__).resolve().parent
 source=Path(sys.argv[1])
 target=Path(sys.argv[2])
 home='/base/overview-admin'
+# Build-time presentation only. Keep the route map and policy checks intact.
+vm_navigation = 'true' if os.getenv('SKYLINE_VM_NAV_ENABLED') == '1' else 'false'
 
 def configure(bundle, changes):
     path=next(source.glob(bundle+'.bundle.*.js'))
@@ -87,8 +90,9 @@ get originMenu(){
                 ...vm("serverGroup","云主机组",false)];
             if(adminUI)guests.push(leaf(adminCompute,"hypervisorAdmin","计算节点"),
                 leaf(adminCompute,"aggregateAdmin","主机聚合"));
-            sections.push({...projectCompute,name:"云主机",children:guests},{
-                ...projectCompute,key:"vmCatalog",name:"镜像与规格",path:"/compute-catalog",
+            const vmSection={...projectCompute,sidebarHidden:!''' + vm_navigation + '''};
+            sections.push({...vmSection,name:"云主机",children:guests},{
+                ...vmSection,key:"vmCatalog",name:"镜像与规格",path:"/compute-catalog",
                 icon:section(projects,"storage").icon,
                 children:[...vm("image","镜像模板"),...vm("flavor","资源规格"),
                     ...vm("instanceSnapshot","云主机快照")]
@@ -138,7 +142,7 @@ configure('basic', [
     ('get originMenu(){return this.isUserCenterPage?',
      network_menu+'return this.isUserCenterPage?'),
     ('"renderMenuItem",(e=>{var t,{collapsed:a,hover:n}=this.state;',
-     '"renderMenuItem",(e=>{if(e.sidebarAlias)return null;var t,{collapsed:a,hover:n}=this.state;'),
+     '"renderMenuItem",(e=>{if(e.sidebarAlias||e.sidebarHidden)return null;var t,{collapsed:a,hover:n}=this.state;'),
     ('e.length>=2?[e[1].key]:[])),this.state={collapsed:!1,hover:!1,openKeys:[]}',
      'e.length>=2?[e[1].sidebarAlias||e[1].key]:[])),this.state={collapsed:!1,hover:!1,openKeys:[]}'),
     ('className:k.default["breadcrumb-item"]},e.name):h.default.createElement(c.default.Item,',
@@ -152,7 +156,7 @@ dashboard=(root/'dashboard.js').read_text().strip()
 configure('base', [
     ('path:"".concat(t,"/overview"),component:T.default,exact:!0',
      'path:"".concat(t,"/overview"),redirect:{from:"/base/overview",to:"/network/networks",exact:!0}'),
-    ('g=e(D(2015)),t="/base"', 'g={default:('+dashboard+')(D(0),D(201).Link)},t="/base"'),
+    ('g=e(D(2015)),t="/base"', 'g={default:('+dashboard+')(D(0),D(201).Link,'+vm_navigation+')},t="/base"'),
 ])
 (target/'baremetal-dashboard.css').write_bytes(b'\n'.join((root/file).read_bytes() for file in
     ('dashboard.css','skyline-power-history.css','skyline-help.css','nova-actions.css','guest-login.css','network-site.css','vm-capacity.css')))
@@ -397,7 +401,6 @@ index=index.replace('<html lang="en">','<html lang="zh-CN">')
 index=index.replace('</head>','<link rel="stylesheet" href="/baremetal-dashboard.css"></head>')
 log_script=(root/'vm-capacity.js').read_text()+'\n'+(root/'guest-login.js').read_text()+'\n'+(root/'online-logs.js').read_text()+'\n'+(root/'log-entry.js').read_text()
 # The terminal and its entry point require a matching explicitly enabled API.
-import os
 import shutil
 if os.getenv("SKYLINE_WEBSSH_ENABLED") == "1":
     terminal = root / 'webssh'
