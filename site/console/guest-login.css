@@ -1,0 +1,31 @@
+.vm-login{width:min(528px,94vw);padding:0;border:0;border-radius:12px;color:#182842;background:white;box-shadow:0 15px 70px #11234435;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft Yahei",sans-serif}
+.vm-login::backdrop{background:rgba(15,27,48,.43)}
+.vm-login header,.vm-login footer,.vm-login .vm-line{display:flex;align-items:center;gap:12px}
+.vm-login header,.vm-login footer{padding:14px 22px;justify-content:space-between}
+.vm-login header{border-bottom:1px solid #e6ecf5}
+.vm-login footer{border-top:1px solid #e6ecf5}
+.vm-login h2{color:#182842;margin:0;font-weight:600;line-height:24px;font-size:17px}
+.vm-login .vm-account{padding:19px 22px 20px}
+.vm-login .vm-summary{display:grid;gap:3px;padding:12px 16px;background:#f3f7fd;border:1px solid #e6effc;border-radius:8px;overflow-wrap:anywhere}
+.vm-login .vm-summary strong{font-size:16px}
+.vm-login .vm-summary span,.vm-login .vm-msg{color:#566a85;font-size:13px}
+.vm-login .vm-fields{padding:12px 0}
+.vm-login .vm-line{min-height:39px;flex-wrap:wrap;row-gap:2px}
+.vm-login .vm-label{width:88px;color:#697c95}
+.vm-login .vm-value,.vm-login .vm-reveal{min-width:100px;overflow-wrap:anywhere;flex:1;font-family:Consolas,monospace;color:#1b2b44}
+.vm-login .vm-reveal{border:0;outline-color:#2473ef;background:transparent;padding:0;width:150px}
+.vm-login button{border:0;background:transparent;cursor:pointer;padding:4px;color:#145ce5}
+.vm-login button:hover{color:#003889}
+.vm-login .vm-primary{color:#fff;background:#1262ed;padding:5px 20px;border-radius:5px}
+.vm-login .vm-primary:hover{background:#034cce}
+.vm-login .vm-close{font-size:22px;line-height:24px;color:#60728a}
+.vm-login .vm-live{font-size:12px;color:#145cca}
+.vm-login .vm-plain{font-size:13px}
+.vm-login .vm-msg{padding-top:12px;border-top:1px solid #edf1f8}
+#bm-dashboard .dh-actions{flex-wrap:wrap}
+#bm-dashboard .dh-vm-create,#bm-dashboard .dh-vm-list{font-size:13px;height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border:1px solid #bad1ff;background:#fff;color:#1659ce;border-radius:5px;white-space:nowrap}
+#bm-dashboard .dh-vm-create{color:#fff;background:#1262ed;border-color:#1262ed}
+#bm-dashboard .dh-actions .dh-openlogs{color:#41536b;border:1px solid #d5deea;background:#fff;box-shadow:none}
+#bm-dashboard .dh-vm-list:hover,#bm-dashboard .dh-actions .dh-openlogs:hover{background:#f0f6ff}
+#bm-dashboard .dh-vm-create:hover{background:#034cce}
+@media (max-width:480px){.vm-login .vm-label{width:100%}.vm-login .vm-line{margin:8px 0}.vm-login .vm-account{padding:12px 16px}}

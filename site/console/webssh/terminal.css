@@ -1,0 +1,75 @@
+:root {
+  color-scheme: dark;
+  --surface: #111b29;
+  --border: #263648;
+  --muted: #9eafc5;
+  --mono: "Cascadia Mono", Consolas, Menlo, monospace;
+  font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+  background: #0a111c;
+  color: #e6eef9;
+}
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+header, .identity, nav, footer { display: flex; align-items: center }
+header, footer {
+  background: var(--surface);
+  justify-content: space-between;
+  padding: 12px 18px;
+}
+header { gap: 12px 20px; border-bottom: 1px solid var(--border) }
+.identity { min-width: 0; gap: 12px; flex: 1 1 auto }
+.logo, #state, nav { flex: none }
+.target { min-width: 0 }
+h1, #address { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+h1 { font-size: 15px; font-weight: 600 }
+#address { display: block; color: var(--muted); font: 12px/1.6 var(--mono) }
+#state {
+  font-size: 12px; padding: 3px 10px; border-radius: 20px;
+  color: #b0bfd0; background: #223145; white-space: nowrap;
+}
+#state::before {
+  content: ""; display: inline-block; vertical-align: 2px; margin-right: 6px;
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+#state[data-kind=ready] { color: #66e4ba; background: #12392f }
+#state[data-kind=busy] { color: #97c5ff; background: #15325a }
+#state[data-kind=error] { color: #ffaeb5; background: #4a222d }
+nav { gap: 4px }
+button {
+  background: transparent; padding: 0 10px; height: 32px; border-radius: 6px;
+  color: #dce8f9; font: inherit; font-size: 13px;
+  border: 1px solid transparent; cursor: pointer; white-space: nowrap;
+}
+button:hover:enabled { color: #fff; background: #25364e }
+button:focus-visible { outline: 2px solid #78b6ff; outline-offset: 1px }
+button:disabled { opacity: .46; cursor: default }
+button.symbol { font: 18px var(--mono); width: 30px; padding: 0 }
+.primary { background: #2961c8 }
+.primary:hover:enabled { background: #3576ea }
+.danger { color: #ffaeb5; border-color: #70404b }
+.danger:hover:enabled { background: #672d3c }
+.divider { width: 1px; height: 16px; background: #34445a; margin: 0 4px }
+#size, #dimensions { color: var(--muted); font: 12px var(--mono); white-space: nowrap }
+#notice {
+  padding: 9px 18px; background: #35212a; color: #ffccd1;
+  border-bottom: 1px solid #633344; overflow-wrap: anywhere;
+}
+#terminal { margin: 12px 10px 8px 16px; flex: 1; min-height: 0; min-width: 0; overflow: hidden }
+.xterm { height: 100%; padding: 0 }
+.xterm .xterm-viewport { background-color: #0a111c; scrollbar-color: #31455f transparent; scrollbar-width: thin }
+footer { padding-block: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; gap: 12px }
+@media (max-width: 860px) {
+  header { flex-wrap: wrap; padding: 10px 12px; gap: 8px }
+  .identity { flex: 1 0 100%; max-width: 100% }
+  #state { margin-left: auto }
+  nav { max-width: 100%; flex-wrap: wrap; gap: 3px }
+  button { padding: 0 7px }
+  #terminal { margin: 8px }
+}

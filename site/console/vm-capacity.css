@@ -1,0 +1,15 @@
+.vm-quota-note{margin-inline:16px;display:inline-flex;color:#506782;align-items:center;font-size:13px;font-weight:500;max-width:37vw;line-height:18px}
+.vm-quota-note.warn{color:#ae3a0c}
+#bm-dashboard .dh-capacity{display:grid;grid-template-columns:1fr 1.21fr 1.1fr 1.15fr;gap:12px;padding:17px 20px;margin:0 0 var(--gap);border:1px solid #dfe7f3;background:#fff;border-radius:10px}
+#bm-dashboard .dh-capacity>div{display:grid;gap:5px;align-content:center;min-width:0}
+#bm-dashboard .dh-capacity>div+div{padding-left:20px;border-left:1px solid #e6ecf5}
+#bm-dashboard .dh-capacity span,#bm-dashboard .dh-capacity a{font-size:13px;color:#516785}
+#bm-dashboard .dh-capacity strong{color:#142d57;font-size:16px;font-weight:600;line-height:1.55;font-variant-numeric:tabular-nums}
+#bm-dashboard .dh-capacity a{color:#1663cb}
+#bm-dashboard .dh-capacity .c-warn{color:#b54613}
+#bm-dashboard .dh-capacity small{color:#627690;font-size:12px}
+#bm-dashboard .dh-hubs{display:flex;gap:16px;flex-wrap:wrap}
+@media (max-width:1250px){#bm-dashboard .dh-capacity{grid-template-columns:1fr 1fr}
+#bm-dashboard .dh-capacity>div:nth-child(3){padding:0;border:0}}
+@media (max-width:590px){#bm-dashboard .dh-capacity{grid-template-columns:1fr}
+#bm-dashboard .dh-capacity>div+div{padding:10px 0 0;border:none;border-top:1px solid #e6ecf5}}

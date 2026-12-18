@@ -116,6 +116,13 @@ function createDashboard(React,Link) {
         const profile=await get('/api/openstack/skyline/api/v1/profile',opts);
         if(profile.endpoints?.ironic!==base || !profile.keystone_token)throw {status:403};
         const auth={'X-Auth-Token':profile.keystone_token};
+        if(profile.endpoints?.nova && window.siteVmCapacity){
+          const seq=this.capacitySequence=(this.capacitySequence||0)+1;
+          const ready=capacity=>{if(this.running&&this.capacitySequence===seq)this.setState({capacity});};
+          window.siteVmCapacity.overview(profile).then(ready,()=>ready(null));
+        }
+        if(this.running)this.setState({hasNova:!!(profile.endpoints?.nova&&profile.endpoints?.glance),
+          canCreateVM:profile.roles?.some(role=>['admin','manager','member'].includes(role.name))});
         // The node list is authoritative for all four counters. Event enrichment
         // must never hold the node table and counters behind a slow log request.
         let batch=null;
@@ -241,19 +248,45 @@ function createDashboard(React,Link) {
           (showWarnings?'近 24 小时没有节点异常记录':'近 24 小时没有节点动态')):null,
         h('div',{className:'dh-note dh-legend'},'近 24 小时 · Ironic 节点事件 · 北京时间'));
     }
+    capacitySummary(){
+      const {capacity:c,nodes,hasNova}=this.state;
+      if(!hasNova)return null;
+      const available=nodes?.filter(n=>n.provision_state==='available'&&!n.maintenance&&!isBusy(n));
+      const alerts=available?.filter(alert).length;
+      const fmt=window.siteVmCapacity?.fmt||String;
+      const free=c?.free;
+      const pending=c===undefined?'读取中…':'未获取到余量';
+      const link=(text,to)=>h(Link,{to},text);
+      const note=available?.length===0?'暂无空闲整机，不能新增裸机交付':alerts?alerts+' 台有硬件告警，交付前请核查':'可部署状态，不含维护或执行任务的设备';
+      return h('section',{className:'dh-capacity','aria-label':'计算资源余量'},
+        h('div',null,link('裸金属服务器',listPath),
+          h('strong',null,available?'可部署 '+available.length+' 台':'读取中…'),
+          h('small',{className:alerts||available?.length===0?'c-warn':''},note)),
+        h('div',null,link('虚拟化宿主机','/compute/hypervisors-admin'),
+          h('strong',null,free?(c.hosts?free[0]+' vCPU · '+fmt(free[1],1024)+' GiB 内存':'暂无匹配的宿主机'):pending),
+          h('small',null,free?(c.hosts?'可用 '+c.hosts+' 台 · 本地盘剩余 '+free[2]+' GiB':'请检查计算服务和 '+c.flavor+' 所需资源'):'以 Placement 库存为准')),
+        h('div',null,h('span',null,'项目配额余量'+(c?.project?' · '+c.project:'')),
+          h('strong',null,c?.q?fmt(c.q.instances)+' 台 · '+fmt(c.q.cpu)+' vCPU · '+fmt(c.q.ram,1024)+' GiB':pending),
+          h('small',null,c?.remaining!=null&&c.quotaMax!=null?'按 '+c.flavor+' 预计还可建 '+c.remaining+' 台':'以最终调度结果为准')),
+        h('div',null,h('span',null,'常用配置'),
+          h('div',{className:'dh-hubs'},link('镜像模板','/compute/image-admin'),link('资源规格','/compute/flavor-admin')),
+          h('div',{className:'dh-hubs'},link('VPC 网络与子网','/network/networks'),link('安全组','/network/security-group'))));
+    }
     render(){
       const {nodes,stamp,pending,error,expired}=this.state;
       // Keep localized counters in their own elements. Translator tools may
       // replace plain text nodes next to a unit or a numerator during loading.
       return h('main',{id:'bm-dashboard',lang:'zh-CN',translate:'no',className:'notranslate'},
-        h('div',{className:'dh-toolbar'},h('h1',null,'裸机概览'),
+        h('div',{className:'dh-toolbar'},h('h1',null,this.state.hasNova?'计算资源概览':'裸机概览'),
           h('div',{className:'dh-actions'},
             h('span',{className:'dh-note','aria-live':'polite'},stamp?'更新于 '+timeStr(stamp):pending?'正在更新…':'暂无快照'),
             btn(icon('refresh',17),this.reload,{className:'dh-refresh',disabled:pending,'aria-label':'刷新概览',title:'立即刷新 · 每 30 秒自动更新'}),
             btn([h('span',{key:'glyph'},icon('log',16)),h('span',{key:'txt'},'运行日志')],()=>logs(),
-                {id:'bm-home-logs',className:'dh-openlogs','aria-haspopup':'dialog'}))),
+                {id:'bm-home-logs',className:'dh-openlogs','aria-haspopup':'dialog'}),
+            this.state.hasNova?h(Link,{to:'/compute/instance',className:'dh-vm-list'},'云主机列表'):null,
+            this.state.hasNova&&this.state.canCreateVM?h(Link,{to:'/compute/instance/create',className:'dh-vm-create'},'创建云主机'):null)),
         error?h('div',{className:'dh-notice',role:'alert'},error,expired?h('a',{href:'/auth/login'},'前往登录'):null):null,
-        this.metrics(nodes),
+        this.capacitySummary(),this.metrics(nodes),
         h('div',{className:'dh-grid'},this.nodeTable(nodes),this.progress(nodes),this.recent(),this.hardware(nodes)));
     }
   };

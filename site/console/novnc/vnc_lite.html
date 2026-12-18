@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<title>云主机控制台 · Skyline</title>
+<link rel="icon" href="data:,">
+<style>
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  :root{font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:#e8eef7;background:#0b0e14;--line:#303744;--sub:#a7b2c5;--blue:#87b9ff}
+  body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+  button,input,textarea{font:inherit;color:inherit}
+  button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:5px 11px;background:transparent;border:1px solid transparent;border-radius:6px;cursor:pointer;white-space:nowrap;transition:background .15s}
+  button:hover:not(:disabled){background:#2b3443}
+  button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  button:disabled{opacity:.42;cursor:default}
+  button svg,.icon{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+  header,.identity,.tools,.actions,.switch,.state{display:flex;align-items:center}
+  header{position:relative;z-index:2;justify-content:space-between;gap:16px;padding:10px 18px;background:#171c26;border-bottom:1px solid var(--line);font-size:13px}
+  .identity{min-width:0;gap:12px}
+  .identity .icon{width:23px;height:23px;color:var(--blue)}
+  #name{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .state{gap:7px;flex:none;color:#f6c26b}
+  .state:before{content:"";width:7px;height:7px;background:currentColor;border-radius:100%}
+  .state[data-state=online]{color:#51dcac}
+  .state[data-state=offline]{color:#ff9799}
+  #size{font-size:12px;font-variant-numeric:tabular-nums;color:var(--sub);white-space:nowrap}
+  .tools{gap:3px}
+  .divider{height:17px;width:1px;background:var(--line);margin:0 7px}
+  .switch{background:#0f141e;border:1px solid var(--line);border-radius:7px;padding:2px}
+  .switch button{min-height:28px;padding:3px 11px;color:var(--sub);border-radius:4px}
+  .switch button[aria-pressed=true]{color:#c3dfff;background:#283d5d}
+  #paste{color:#c3dfff;background:#202e43;border-color:#354d6f}
+  main,#screen{min-height:0;min-width:0;position:relative;flex:1}
+  #screen{width:100%;height:100%}
+  #screen>div{background:#0b0e14!important;overscroll-behavior:contain}
+  #cover{position:absolute;inset:0;display:grid;place-items:center;background:#0b0e14;text-align:center;padding:25px}
+  #cover .icon{width:42px;height:42px;color:var(--blue)}
+  #heading{font-weight:600;font-size:19px;margin:12px 0 4px}
+  p{margin:4px 0 12px;color:var(--sub)}
+  .primary{background:#2768d9;color:white;font-weight:500;min-width:88px}
+  .primary:hover:not(:disabled){background:#3479f3}
+  dialog{width:min(490px,calc(100vw - 30px));border:1px solid #394355;background:#191f2a;color:inherit;padding:22px;border-radius:13px;box-shadow:0 28px 80px #0008}
+  dialog::backdrop{background:#02060caf}
+  h2{margin:0 0 14px;font-size:18px;font-weight:600}
+  .actions{justify-content:flex-end;gap:10px;margin-top:18px}
+  .actions button:first-child{border-color:#3c475a}
+  #modes{width:max-content;margin:0 0 12px}
+  textarea,input{resize:vertical;display:block;width:100%;background:#0e131d;border:1px solid #404d60;border-radius:6px;font:14px/1.6 Consolas,monospace;outline:none;padding:10px 12px}
+  textarea:focus,input:focus{border-color:var(--blue);box-shadow:0 0 0 2px #4377ba30}
+  #hint{margin-top:11px;font-size:13px}
+  #error{font-size:13px;color:#ffaba6}
+  #notice{position:fixed;z-index:4;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;width:max-content;max-width:95vw;background:#1a2535;border:1px solid #3b4d69;color:#e0eafa;border-radius:9px;padding:9px 14px;font-size:13px;box-shadow:0 5px 22px #0007}
+  #notice button{min-height:28px;padding:3px 9px;border-color:#475772}
+  @media(max-width:1020px){#size{display:none}header{padding:9px 10px;gap:8px}.identity{gap:8px}.tools button{padding-inline:7px}.divider{margin:0 3px}}
+  @media(max-width:865px){header{flex-wrap:wrap}.identity{width:100%}.tools{overflow:auto;max-width:100%;padding-bottom:1px}#size{display:inline;margin-left:auto}}
+  @media(max-width:600px){.tools{flex-wrap:wrap;justify-content:flex-start}.tools button{font-size:12px;min-height:30px;padding:4px 7px}.tools svg,.divider{display:none}.switch button{min-height:25px}.identity .icon{width:18px}#name{font-size:14px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="identity">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+    <b id="name">云主机控制台</b>
+    <span id="state" class="state" role="status">正在连接</span>
+    <span id="size"></span>
+  </div>
+  <nav class="tools" aria-label="控制台工具">
+    <button id="paste" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="5" rx="1.5"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 12h6m-6 4h4"/></svg>粘贴输入</button>
+    <button id="cad" disabled>Ctrl + Alt + Del</button>
+    <span class="divider"></span>
+    <div class="switch" role="group" aria-label="画面大小">
+      <button id="fit" aria-pressed="true">自动适配</button>
+      <button id="actual" aria-pressed="false">原始大小</button>
+    </div>
+    <span class="divider"></span>
+    <button id="reconnect" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>重连</button>
+    <button id="full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg><span>全屏</span></button>
+  </nav>
+</header>
+<main>
+  <div id="screen" aria-label="云主机屏幕"></div>
+  <section id="cover">
+    <div>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4m-5-8 3-3-3-3m6 6h4"/></svg>
+      <div id="heading">正在连接控制台</div>
+      <p id="detail">正在等待云主机返回画面…</p>
+      <button id="retry" class="primary" hidden>重新连接</button>
+    </div>
+  </section>
+</main>
+<dialog id="entry" aria-labelledby="entryTitle">
+  <h2 id="entryTitle">粘贴到云主机</h2>
+  <div id="modes" class="switch" role="group" aria-label="输入类型">
+    <button id="textMode" aria-pressed="true">文本</button>
+    <button id="passMode" aria-pressed="false">密码</button>
+  </div>
+  <textarea id="text" aria-label="待发送文本" rows="5" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" placeholder="粘贴命令或文本，支持多行"></textarea>
+  <input id="pass" type="password" aria-label="待发送密码" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" hidden>
+  <p id="hint"></p>
+  <div id="error" role="alert"></div>
+  <div class="actions"><button id="cancel">取消</button><button id="send" class="primary">发送</button></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle">发送 Ctrl + Alt + Del？</h2>
+  <p>此按键组合可能使云主机重启，导致未保存的数据丢失。</p>
+  <div class="actions"><button id="stay" autofocus>取消</button><button id="proceed" class="primary">确认发送</button></div>
+</dialog>
+<div id="notice" hidden>
+  <span id="message" role="status"></span>
+  <button id="next" hidden>发送下一行</button><button id="stop" hidden>停止</button>
+</div>
+<script>
+// Keep the short-lived Nova credential out of the address bar and all asset requests.
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const query = new URLSearchParams(location.search);
+  const route = query.get('path') || '';
+  let token = new URLSearchParams(route.slice(route.indexOf('?') + 1)).get('token') || query.get('token') || '';
+  const name = (query.get('name') || '').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 100);
+  history.replaceState(null, '', location.pathname);
+  if (name) {
+    $('name').textContent = name;
+    $('name').title = name;
+    document.title = name + ' · 云主机控制台';
+  }
+  let RFB, client, online = false, autoFit = true, connecting = false;
+  let timeout, noticeTimer, typingTimer, expiry, observer;
+  let queue = [], typing = false, secret = false, offset = 0;
+  const reopen = '请从 Skyline 的云主机列表重新打开控制台。';
+
+  function controls() {
+    $('cad').disabled = $('paste').disabled = !online || typing || !!queue.length;
+    $('reconnect').disabled = !RFB || !token || typing || connecting;
+    $('retry').hidden = online || $('reconnect').disabled;
+  }
+  function state(mode, label, title, detail) {
+    online = mode === 'online';
+    connecting = mode === 'connecting';
+    $('state').textContent = label;
+    $('state').dataset.state = mode;
+    $('cover').hidden = online;
+    $('heading').textContent = title || '';
+    $('detail').textContent = detail || '';
+    $('size').textContent = '';
+    controls();
+  }
+  function focusScreen() {
+    if (online && !$('entry').open && !$('confirm').open) client.focus();
+  }
+  function notice(text, pending = false) {
+    clearTimeout(noticeTimer);
+    $('message').textContent = text;
+    $('notice').hidden = false;
+    $('next').hidden = !pending || typing;
+    $('stop').hidden = !pending;
+    $('stop').textContent = typing ? '停止输入' : '清除余下内容';
+    if (!pending) noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 2800);
+  }
+  function clearFields() {
+    $('text').value = $('pass').value = $('error').textContent = '';
+  }
+  function clearInput() {
+    clearTimeout(typingTimer);
+    clearTimeout(expiry);
+    queue.fill('');
+    queue = [];
+    offset = 0;
+    typing = false;
+    clearFields();
+    $('notice').hidden = true;
+    controls();
+  }
+  function leave() {
+    clearTimeout(timeout);
+    observer?.disconnect();
+    const old = client;
+    client = null;
+    online = false;
+    $('entry').close();
+    $('confirm').close();
+    clearInput();
+    if (old) old.disconnect();
+    $('screen').replaceChildren();
+  }
+  function connect() {
+    leave();
+    if (!token) return state('offline', '未连接', '缺少控制台凭据', reopen);
+    state('connecting', '正在连接', '正在连接控制台', '正在等待云主机返回画面…');
+    const url = new URL('/websockify', location.origin);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('token', token);
+    try {
+      const current = client = new RFB($('screen'), url.href, {shared:true});
+      current.scaleViewport = autoFit;
+      current.resizeSession = false;
+      current.addEventListener('connect', () => {
+        if (client !== current) return;
+        clearTimeout(timeout);
+        state('online', '已连接');
+        const canvas = $('screen').querySelector('canvas');
+        if (canvas) {
+          const measure = () => {
+            if (online && client === current) $('size').textContent = canvas.width + ' × ' + canvas.height;
+          };
+          observer = new MutationObserver(measure);
+          observer.observe(canvas, {attributes:true,attributeFilter:['width','height']});
+          measure();
+        }
+        focusScreen();
+      });
+      current.addEventListener('disconnect', () => {
+        if (current !== client) return;
+        client = null;
+        leave();
+        state('offline', '已断开', '控制台连接已断开', '可尝试重新连接。若链接已过期，' + reopen);
+      });
+      current.addEventListener('credentialsrequired', () => {
+        if (client !== current) return;
+        leave();
+        state('offline', '未连接', '控制台需要额外认证', reopen);
+      });
+      timeout = setTimeout(() => {
+        if (client !== current || online) return;
+        leave();
+        state('offline', '连接超时', '未能连接到云主机', '请检查网络连接，或从 Skyline 重新打开控制台。');
+      }, 25000);
+    } catch {
+      leave();
+      state('offline', '连接失败', '无法建立控制台连接', reopen);
+    }
+  }
+  $('reconnect').onclick = $('retry').onclick = connect;
+  function scale(fit) {
+    autoFit = fit;
+    $('fit').setAttribute('aria-pressed', fit);
+    $('actual').setAttribute('aria-pressed', !fit);
+    if (client) client.scaleViewport = fit;
+    focusScreen();
+  }
+  $('fit').onclick = () => scale(true);
+  $('actual').onclick = () => scale(false);
+  $('full').hidden = !document.fullscreenEnabled;
+  $('full').onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { if (!queue.length) notice('浏览器暂不允许全屏'); }
+    focusScreen();
+  };
+  document.onfullscreenchange = () => {
+    $('full').querySelector('span').textContent = document.fullscreenElement ? '退出全屏' : '全屏';
+    if (online) client.scaleViewport = autoFit;
+  };
+  $('cad').onclick = () => { if (online) $('confirm').showModal(); };
+  $('stay').onclick = () => $('confirm').close();
+  $('confirm').onclose = focusScreen;
+  $('proceed').onclick = () => {
+    if (online && $('confirm').open) client.sendCtrlAltDel();
+    $('confirm').close();
+  };
+
+  // QEMU extended key events need physical US keyboard codes and explicit Shift.
+  const keys = new Map();
+  const pair = (code, plain, shifted) => {
+    keys.set(plain, [code, false]);
+    if (shifted) keys.set(shifted, [code, true]);
+  };
+  for (const c of 'abcdefghijklmnopqrstuvwxyz') pair('Key'+c.toUpperCase(), c, c.toUpperCase());
+  for (const d of '0123456789') pair('Digit'+d, d, ')!@#$%^&*('[Number(d)]);
+  pair('Space',' ');
+  pair('Backquote','\x60','~');
+  pair('Minus','-','_');
+  pair('Equal','=','+');
+  pair('BracketLeft','[','{');
+  pair('BracketRight',']','}');
+  pair('Backslash','\\','|');
+  pair('Semicolon',';',':');
+  pair('Quote',"'",'"');
+  pair('Comma',',','<');
+  pair('Period','.','>');
+  pair('Slash','/','?');
+  function mode(password) {
+    clearFields();
+    secret = password;
+    $('text').hidden = password;
+    $('pass').hidden = !password;
+    $('textMode').setAttribute('aria-pressed', !password);
+    $('passMode').setAttribute('aria-pressed', password);
+    $('pass').placeholder = '在此粘贴单行密码';
+    $('hint').textContent = password
+      ? '请先确认终端正在提示输入密码，避免明文回显。仅支持美式键盘可打印字符，不会自动回车，发送后立即清空。'
+      : '按美式键盘逐字输入，仅支持英文、数字、空格及常用符号。多行文本需逐行发送，不会自动回车。';
+    $('send').textContent = '发送';
+    $(password ? 'pass' : 'text').focus();
+  }
+  $('paste').onclick = () => { $('entry').showModal(); mode(false); };
+  $('textMode').onclick = () => mode(false);
+  $('passMode').onclick = () => mode(true);
+  $('cancel').onclick = () => $('entry').close();
+  $('entry').onclose = () => { clearFields(); focusScreen(); };
+  $('pass').onpaste = event => {
+    if (!event.clipboardData || /[\r\n]/.test(event.clipboardData.getData('text'))) {
+      event.preventDefault();
+      $('error').textContent = '密码只能是一行。请检查是否复制了换行符。';
+    }
+  };
+  $('text').oninput = $('pass').oninput = () => {
+    $('error').textContent = '';
+    $('send').textContent = !secret && $('text').value.trimEnd().includes('\n') ? '发送第一行' : '发送';
+  };
+  function stop() {
+    clearInput();
+    notice('已停止。已输入的字符仍在终端中。');
+    focusScreen();
+  }
+  function typeLine() {
+    if (!online || typing || !queue.length) return;
+    typing = true;
+    clearTimeout(expiry);
+    controls();
+    focusScreen();
+    notice('正在输入…', true);
+    function tick() {
+      if (!online || !typing) return;
+      if (offset >= queue[0].length) {
+        queue.shift();
+        offset = 0;
+        typing = false;
+        controls();
+        if (queue.length) {
+          notice('请自行按回车，再发送下一行。剩余 ' + queue.length + ' 行', true);
+          expiry = setTimeout(stop, 120000);
+        } else {
+          notice('输入完毕，请在终端手动按回车');
+        }
+        focusScreen();
+        return;
+      }
+      const ch = queue[0][offset++];
+      const [code, shift] = keys.get(ch);
+      try {
+        if (shift) client.sendKey(0xffe1, 'ShiftLeft', true);
+        try { client.sendKey(ch.charCodeAt(0), code); }
+        finally { if (shift) client.sendKey(0xffe1, 'ShiftLeft', false); }
+      } catch {
+        stop();
+        return;
+      }
+      typingTimer = setTimeout(tick, 22);
+    }
+    tick();
+  }
+  $('send').onclick = () => {
+    if (!online || !$('entry').open) return;
+    const value = $(secret ? 'pass' : 'text').value;
+    const lines = secret ? [value] : value.replace(/\r\n?/g, '\n').split('\n').filter(line => line.length);
+    let error = '';
+    if (!value || !lines.length) error = '请先输入内容。';
+    else if (value.length > 4096) error = '每次最多发送 4096 个字符，请分段粘贴。';
+    else if (lines.some(line => /[^\x20-\x7e]/.test(line))) error = '包含不支持的字符，请移除中文、制表符或控制字符。';
+    if (error) { $('error').textContent = error; return; }
+    queue = lines;
+    clearFields();
+    $('entry').close();
+    typeLine();
+  };
+  $('next').onclick = typeLine;
+  $('stop').onclick = stop;
+  document.addEventListener('keydown', event => {
+    if (typing && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      stop();
+    } else if (typing && $('screen').contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('pagehide', () => { token = ''; leave(); });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) state('offline','已断开','请重新打开控制台',reopen);
+  });
+  if (!token) { state('offline', '未连接', '缺少控制台凭据', reopen); return; }
+  import('./core/util/logging.js').then(log => {
+    log.init_logging('none');
+    return import('./core/rfb.js');
+  }).then(module => {
+    RFB = module.default;
+    connect();
+  }).catch(() => state('offline', '加载失败', '无法加载控制台组件', reopen));
+})();
+</script>
+</body>
+</html>

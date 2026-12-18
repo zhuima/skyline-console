@@ -15,6 +15,12 @@ def configure(bundle, changes):
         if text.count(before)!=1:
             raise RuntimeError(f'{bundle}: unexpected match count {text.count(before)} for {before[:65]}')
         text=text.replace(before,after)
+    if bundle=='common':
+        import runpy
+        text=runpy.run_path(str(root/'guest_create.py'))['transform'](text,root)
+    if bundle=='network':
+        import runpy
+        text=runpy.run_path(str(root/'network_site.py'))['transform'](text,root)
     dst=target/path.name
     dst.write_text(text)
     (target/(path.name+'.gz')).write_bytes(gzip.compress(text.encode(), mtime=0))
@@ -29,46 +35,76 @@ configure('auth', [
 # The admin route must wait for Keystone to return the authenticated roles.
 configure('main', [
     ('e.routerClient.list(t),e.skylineExtensionClient.servers(),e.portClient.list(t)',
-     'e.routerClient.list(t),{servers:[]},e.portClient.list(t)'),
+     'e.routerClient.list(t),n(76).getOriginEndpoint("nova")&&n(76).getOriginEndpoint("glance")?e.skylineExtensionClient.servers():{servers:[]},e.portClient.list(t)'),
     ('this.endpoints=n,this.updateUserRoles(e),this.setKeystoneToken(e)',
      'this.endpoints=n,this.setKeystoneToken(e);return this.updateUserRoles(e)'),
     ('getNeutronExtensions(){var e=this;', 'getNeutronExtensions(){if(!this.endpoints.neutron){this.neutronExtensions=[];return}var e=this;'),
     ('redirect:{from:"/",to:"/base/overview",exact:!0}', 'redirect:{from:"/",to:"'+home+'",exact:!0}'),
 ])
 
-# Site: standalone Ironic + Neutron (ML2/OVN)
-# Keep the native project actions and administrator scope separate. Both
-# sets of routes need to be registered on the first render (deep links).
+# Keep both authorized scope routes in the route map. Only the preferred
+# entry appears in the sidebar. Scope changes never change the user's roles.
 network_menu = '''
 get originMenu(){
     const ep=this.rootStore.endpoints;
-    if(!this.isUserCenterPage&&ep.ironic&&!ep.nova&&ep.neutron){
+    if(!this.isUserCenterPage&&ep.ironic){
         const adminUI=!!this.hasAdminPageRole;
         const admin=adminUI?(0,j.default)(N.default.t):[];
-        const project=(0,A.default)(N.default.t).find(item=>item.key==="/network");
-        const titles={
-            network:"私有网络（VPC）",port:"端口",router:"路由器",
-            fip:"浮动 IP（EIP）",securityGroup:"安全组",networkTopo:"网络拓扑"
+        const projects=(0,A.default)(N.default.t);
+        const section=(items,key)=>items.find(item=>item.key===key);
+        const projectCompute=section(projects,"compute");
+        const adminCompute=section(admin,"computeAdmin");
+        const projectNetwork=section(projects,"/network");
+        const adminNetwork=section(admin,"/networkAdmin");
+        const leaf=(group,key,name)=>{
+            // In the pinned wheel both port lists use "port".
+            const original=section(group.children,key==="portAdmin"?"port":key);
+            const item={...original,key,name};
+            if(key==="instance")item.children=original.children.filter(child=>child.key!=="ironicCreate");
+            return item;
         };
-        const network={...project,name:"网络管理",children:project.children
-            .filter(item=>titles[item.key])
-            .map(item=>({...item,name:titles[item.key]}))};
-        if(!adminUI)return [network];
+        // Do not set native hidden: the 8.0.0 router drops hidden paths.
+        const paired=(project,global,preferAdmin)=>{
+            if(!global)return [project];
+            const selected=preferAdmin?global:project,alternate=preferAdmin?project:global;
+            return [
+                {...selected,scopeLink:alternate.path,scopeLabel:preferAdmin?"切换至当前项目":"查看全部项目"},
+                {...alternate,sidebarAlias:selected.key,scopeLink:selected.path,
+                    scopeLabel:preferAdmin?"查看全部项目":"切换至当前项目"}
+            ];
+        };
         const sections=[];
-        for(const section of admin){
-            if(["overviewAdmin","/identity"].includes(section.key))sections.push(section);
-            if(section.key==="computeAdmin")sections.push({...section,
-                children:section.children.filter(item=>item.key==="baremetalNodeAdmin")});
-            if(section.key==="/networkAdmin"){
-                sections.push(network);
-                // In the wheel both project and admin port lists use "port".
-                // Give the admin route the key expected by getRouteName().
-                sections.push({...section,name:"全局网络",path:"/network-admin",
-                    children:section.children
-                        .filter(item=>["networkAdmin","port","routerAdmin","fipAdmin","securityGroupAdmin"].includes(item.key))
-                        .map(item=>item.key==="port"?{...item,key:"portAdmin"}:item)});
-            }
+        if(adminUI){
+            sections.push(section(admin,"overviewAdmin"),{
+                ...adminCompute,name:"计算管理",path:"/compute-admin",
+                children:[leaf(adminCompute,"baremetalNodeAdmin","裸金属服务器")]
+            });
         }
+        if(ep.nova&&ep.glance){
+            const vm=(key,name,preferAdmin=true)=>paired(
+                leaf(projectCompute,key,name),adminUI&&leaf(adminCompute,key+"Admin",name),preferAdmin);
+            const guests=[...vm("instance","云主机列表"),leaf(projectCompute,"keypair","SSH 密钥对"),
+                ...vm("serverGroup","云主机组",false)];
+            if(adminUI)guests.push(leaf(adminCompute,"hypervisorAdmin","计算节点"),
+                leaf(adminCompute,"aggregateAdmin","主机聚合"));
+            sections.push({...projectCompute,name:"云主机",children:guests},{
+                ...projectCompute,key:"vmCatalog",name:"镜像与规格",path:"/compute-catalog",
+                icon:section(projects,"storage").icon,
+                children:[...vm("image","镜像模板"),...vm("flavor","资源规格"),
+                    ...vm("instanceSnapshot","云主机快照")]
+            });
+        }
+        if(ep.neutron){
+            const net=(key,name)=>paired(leaf(projectNetwork,key,name),
+                adminUI&&leaf(adminNetwork,key+"Admin",name),false);
+            const children=[leaf(projectNetwork,"network","VPC 网络与子网"),
+                ...net("securityGroup","安全组"),...net("router","路由器"),
+                ...net("fip","弹性 IP"),...net("port","端口"),
+                leaf(projectNetwork,"networkTopo","网络拓扑")];
+            if(adminUI)children.push(leaf(adminNetwork,"networkAdmin","提供商网络"));
+            sections.push({...projectNetwork,name:"网络管理",children});
+        }
+        if(adminUI)sections.push(section(admin,"/identity"));
         return sections;
     }
 '''
@@ -81,6 +117,9 @@ help_factory=('const ReinstallGuide=(()=>{\n'+(root/'skyline-client.js').read_te
     '\nconst ConfigExample=('+example_component+')(c.default,skylineIronic);\n'+
     'return ('+help_component+')(c.default,ConfigExample)})();')
 configure('basic', [
+    # Reuse the stock policy/state evaluation for both list and detail actions.
+    ('isFirstAction:!0}))}var N=0,S=0,E=null;',
+     'isFirstAction:!0}));if(b.action.renderNovaActions)p=b.action.renderNovaActions(I.default,w.default,l,y)}var N=0,S=0,E=null;'),
     ('class g extends c.Component{get isAdminPage(){',
      help_factory+'class g extends c.Component{get isAdminPage(){'),
     # Keep avatar clicks in place. Only the explicit menu item changes routes.
@@ -97,7 +136,14 @@ configure('basic', [
     ('renderExtra(){return null}renderExtraLink(){return null}',
      'renderExtra(){return this.props.rootStore.hasAdminPageRole&&this.props.rootStore.endpoints.ironic?c.default.createElement(s.default,null,c.default.createElement(ReinstallGuide)):null}renderExtraLink(){return null}'),
     ('get originMenu(){return this.isUserCenterPage?',
-     network_menu+'if(this.isAdminPage&&this.rootStore.endpoints.ironic&&!this.rootStore.endpoints.nova){return (0,j.default)(N.default.t).filter(item=>["overviewAdmin","computeAdmin","/identity"].includes(item.key)).map(section=>section.key!=="computeAdmin"?section:({...section,children:section.children.filter(item=>item.key==="baremetalNodeAdmin")}))}return this.isUserCenterPage?'),
+     network_menu+'return this.isUserCenterPage?'),
+    ('"renderMenuItem",(e=>{var t,{collapsed:a,hover:n}=this.state;',
+     '"renderMenuItem",(e=>{if(e.sidebarAlias)return null;var t,{collapsed:a,hover:n}=this.state;'),
+    ('e.length>=2?[e[1].key]:[])),this.state={collapsed:!1,hover:!1,openKeys:[]}',
+     'e.length>=2?[e[1].sidebarAlias||e[1].key]:[])),this.state={collapsed:!1,hover:!1,openKeys:[]}'),
+    ('className:k.default["breadcrumb-item"]},e.name):h.default.createElement(c.default.Item,',
+     'className:k.default["breadcrumb-item"]},e.name,e.scopeLink&&h.default.createElement(m.Link,'
+     '{to:e.scopeLink,style:{marginLeft:16,color:"#0a63cf",fontSize:12}},e.scopeLabel)):h.default.createElement(c.default.Item,'),
     ('renderConsole(){return this.isAdminPage||this.isUserCenterPage?', 'renderConsole(){if(this.isAdminPage&&!this.props.rootStore.endpoints.nova)return null;return this.isAdminPage||this.isUserCenterPage?'),
 ])
 
@@ -109,29 +155,47 @@ configure('base', [
     ('g=e(D(2015)),t="/base"', 'g={default:('+dashboard+')(D(0),D(201).Link)},t="/base"'),
 ])
 (target/'baremetal-dashboard.css').write_bytes(b'\n'.join((root/file).read_bytes() for file in
-    ('dashboard.css','skyline-power-history.css','skyline-help.css')))
+    ('dashboard.css','skyline-power-history.css','skyline-help.css','nova-actions.css','guest-login.css','network-site.css','vm-capacity.css')))
 
 
-# In this standalone deployment there is no Nova catalog entry. Use
-# Neutron topology and port association directly; retain native RBAC.
+# Follow the authenticated service catalog. Keep stock policy checks.
 configure('common', [
+    ('renderExtra(){return null}renderFooterLeft(){var{data:e}=this.state,{count:a=1,source:{value:r}={}}=e,',
+     'renderExtra(){return window.siteVmCapacity?.hint(R.default,this.state.data,this.enableCinder,this.props.rootStore?.projectName)||null}renderFooterLeft(){var{data:e}=this.state,{count:a=1,source:{value:r}={}}=e,'),
+    # The same columns appear in the catalog and the flavor picker.
+    ('{title:t("Internal Network Bandwidth(Gbps)"),dataIndex:"quota:vif_outbound_average",',
+     '{title:"系统盘 (GiB)",dataIndex:"disk",isHideable:!0,render:v=>v===0?"随镜像":v??"—"},'
+     '{title:t("Internal Network Bandwidth(Gbps)"),dataIndex:"quota:vif_outbound_average",'),
+    # Nova runs libvirt only. Standalone Ironic has its own provisioning actions.
+    ('a.canCreateIronicByEndpoint=()=>(0,I.ironicOriginEndpoint)();',
+     'a.canCreateIronicByEndpoint=()=>false;'),
+    # The 8.0.0 wizard already supports imageRef but unconditionally fetches
+    # volume quotas on mount. Local-disk instances need only the Nova quotas.
+    ('e.projectStore.fetchProjectNovaQuota(),e.projectStore.fetchProjectCinderQuota()',
+     'e.projectStore.fetchProjectNovaQuota(),e.enableCinder?e.projectStore.fetchProjectCinderQuota():null'),
+    ('y=this.getServerGroupQuota(),b=[o,c,f,g,v];',
+     'y=this.getServerGroupQuota(),b=this.enableCinder?[o,c,f,g,v]:[o,c,f];'),
     # Mark only the shared operation column, keeping ordinary cells and
     # their table layout intact.
     ('{title:t("Action"),key:"operation",width:150,render:',
-     '{title:t("Action"),key:"operation",className:"sl-row-actions",width:150,render:'),
+     '{title:t("Action"),key:"operation",className:this.itemActions.firstAction?.prototype?.renderNovaActions?"sl-row-actions sl-vm-ops":"sl-row-actions",width:this.itemActions.firstAction?.prototype?.renderNovaActions?(window.siteWebSSHEnabled===true?"clamp(236px,17vw,282px)":"clamp(174px,13.2vw,220px)"):150,render:'),
     # Hold the port selection until Neutron has returned router interfaces.
     ('this.portStore=new T.PortStore,D.getCanReachSubnetIdsWithRouterIdInComponent.call(this,',
      'this.portStore=new T.PortStore,this.fipReachability=D.getCanReachSubnetIdsWithRouterIdInComponent.call(this,'),
     ('var{canReachSubnetIdsWithRouterId:a}=e.state,r=yield(0,R.getInterfaceWithReason)(t.selectedRows),n=(0,M.getPortsAndReasons)(r,a,!0)',
      'var a=yield e.fipReachability,r=yield(0,R.getInterfaceWithReason)(t.selectedRows),n=(0,M.getPortsAndReasons)(r,a,!0)'),
-    ('moreActions:[{action:o.default},{action:c.default},{action:f.default},{action:u.default},{action:d.default},{action:p.default},{},{action:l.default}]',
-     'moreActions:[{action:c.default},{action:f.default},{action:d.default},{action:p.default},{},{action:l.default}]'),
+    ('(I,"allowed",(e=>m.default.resolve(""===e.device_id)))',
+     '(I,"allowed",(e=>m.default.resolve(!!r(76).getOriginEndpoint("nova")&&""===e.device_id)))'),
+    ('0===t.selectedRows.length)return e.setState({instanceFixedIPs:l,instanceLoading:!1}),h.default.resolve()',
+     '0===t.selectedRows.length)return e.setState({instanceFixedIPs:[],instanceLoading:!1}),h.default.resolve()'),
+    ('n=yield(0,R.getInterfaceWithReason)(r),{canReachSubnetIdsWithRouterId:i}=e.state,l=',
+     'n=yield(0,R.getInterfaceWithReason)(r),i=yield e.fipReachability,l='),
     ('get resourceTypeMap(){return[{value:"instance",label:t("Instance")},{value:"port",label:t("Virtual Adapter")}]}',
-     'get resourceTypeMap(){return[{value:"port",label:"网络端口"}]}'),
+     'get resourceTypeMap(){const port={value:"port",label:"网络端口"};return r(76).getOriginEndpoint("nova")&&r(76).getOriginEndpoint("glance")?[{value:"instance",label:t("Instance")},port]:[port]}'),
     ('return{floatingIp:e,resourceType:"instance"}}get portDeviceOwner()',
-     'return{floatingIp:e,resourceType:"port"}}get portDeviceOwner()'),
+     'return{floatingIp:e,resourceType:this.resourceTypeMap[0].value}}get portDeviceOwner()'),
     ('var{resourceType:e="instance",instanceFixedIPs:a,instanceLoading:r}=this.state',
-     'var{resourceType:e="port",instanceFixedIPs:a,instanceLoading:r}=this.state'),
+     'var{resourceType:e=this.resourceTypeMap[0].value,instanceFixedIPs:a,instanceLoading:r}=this.state'),
     ('{description:t,qos_policy_id:a.selectedRowKeys.length?a.selectedRowKeys[0]:null}',
      '{description:t,...(this.qosEndpoint?{qos_policy_id:a?.selectedRowKeys?.[0]||null}:{})}'),
 ])
@@ -140,12 +204,14 @@ configure('common', [
 # uplink. Let Neutron assign Geneve VNIs.
 configure('network', [
     # Site: load network graph before router edges
-    ('E.default.createElement(R.default,{primaryActions:[q.default]},t("Create Instance")),',''),
-    (',E.default.createElement(S.default,{onChange:()=>this.onCheckChange(),checked:i},t("Show Instance"))',''),
+    ('E.default.createElement(R.default,{primaryActions:[q.default]},t("Create Instance")),',
+     'this.enableNova&&E.default.createElement(R.default,{primaryActions:[q.default]},t("Create Instance")),'),
+    (',E.default.createElement(S.default,{onChange:()=>this.onCheckChange(),checked:i},t("Show Instance"))',
+     ',this.enableNova&&E.default.createElement(S.default,{onChange:()=>this.onCheckChange(),checked:i},t("Show Instance"))'),
     ('onClick:()=>this.updateGraph(),icon:E.default.createElement(x.default,null)',
      'disabled:r,onClick:()=>this.updateGraph(),icon:E.default.createElement(x.default,null)'),
     ('componentDidMount(){}get topoInfo(){return this.store.topology}',
-     'componentDidMount(){this.initTopo()}componentWillUnmount(){this.disposed=true;if(K){K.destroy();K=null}}get topoInfo(){return this.store.topology}'),
+     'get enableNova(){const ep=this.props.rootStore?.endpoints;return !!(ep?.nova&&ep.glance)}componentDidMount(){this.initTopo()}componentWillUnmount(){this.disposed=true;if(K){K.destroy();K=null}}get topoInfo(){return this.store.topology}'),
     ('fetchTopoNetwork(G(G({},e.props.match.params),{},{metrics:!0})),e.renderG6()',
      'fetchTopoNetwork(G(G({},e.props.match.params),{},{metrics:!0})),!e.disposed&&e.renderG6()'),
     ('e.topoInfo.networks&&e.renderG6()','!e.disposed&&e.topoInfo.networks&&e.renderG6()'),
@@ -239,7 +305,49 @@ def safe_fields(title):
     replacement='render:()=>typeof a[e]==="object"?JSON.stringify(a[e]):String(a[e]??"—")})));return{title:t("'+title+'")'
     return original, replacement
 
+nova_action=(root/'nova-actions.js').read_text()
 configure('compute', [
+    # Keep the existing Nova resource helpers, remote-console client and i18n.
+    (snippet(3522,'class m extends u.ConfirmAction{','},3523:function'),
+     nova_action+'\na.default=novaAction(u.ConfirmAction,c,d.default,r(1228).default,p)'),
+    # Admin creation opens the project wizard under its original create policies.
+    ('},batchActions:q,primaryActions:[]},batchActions:q,batchActionsForIronic:K,',
+     '},batchActions:q,primaryActions:[{id:"instance-create",actionType:"link",'
+     'title:t("Create Instance"),buttonType:"primary",buttonText:r(0).createElement("span",{title:"在当前登录项目中创建云主机"},t("Create Instance")),'
+     'policy:f.default.policy||["os_compute_api:servers:create","os_compute_api:os-availability-zone:list"],'
+     'path:"/compute/instance/create",allowed:()=>Promise.resolve(true)}]},batchActions:q,batchActionsForIronic:K,'),
+    ('D(D({},k.default.adminActions),{},{batchActions:e}):this.inFlavorDetailPage?',
+     'D(D({},k.default.adminActions),{},{batchActions:e,...(this.inDetailPage?{primaryActions:[]}:{})}):this.inFlavorDetailPage?'),
+    (snippet(1332,'getColumns(){var e=[{title:t("ID/Name")','{title:t("Host"),dataIndex:"host"'),
+     'getColumns(){const vm=r(3522).default,identity=(name,id,to)=>vm.identityCell(I.default,r(201).Link,r(1271).default.Text,name,id,to);'
+     'var e=[{title:"云主机 / ID",dataIndex:"name",sortKey:"display_name",'
+     'render:(name,row)=>identity(name,row.id,this.getRoutePath("instanceDetail",{id:row.id}))},'
+     '{title:"项目 / ID",dataIndex:"project_name",isHideable:!0,hidden:!this.isAdminPage,sortKey:"project_id",'
+     'render:(name,row)=>identity(name,row.project_id,r(140).default.hasAdminRole&&row.project_id?this.getRoutePath("projectDetail",{id:row.project_id}):null)},'),
+    ('}];return this.inFlavorDetailPage?(0,_.default)(e).call(e,',
+     '}];vm.layout(e);return this.inFlavorDetailPage?(0,_.default)(e).call(e,'),
+    ('{title:t("Host"),dataIndex:"host",isHideable:!0,hidden:!this.isAdminPage}',
+     '{title:"宿主机",dataIndex:"host",isHideable:!0,width:116,sorter:!1,'
+     'render:(_,item)=>r(3522).default.host(item),stringify:(_,item)=>r(3522).default.host(item)}'),
+    (snippet(1332,'{title:t("Flavor"),dataIndex:"flavor",','{title:t("Status"),dataIndex:"status"'),
+     '{title:"规格",dataIndex:"flavor",width:204,sorter:!1,isHideable:!0,'
+     'render:(_,item)=>r(3522).default.specCell(I.default,item),stringify:(_,item)=>r(3522).default.format(item)},'),
+    ('{title:t("Host"),dataIndex:"OS-EXT-SRV-ATTR:host"}',
+     '{title:"宿主机",dataIndex:"OS-EXT-SRV-ATTR:host",render:(_,item)=>r(3522).default.host(item)},'
+     '{title:"规格",dataIndex:"flavor",render:(_,item)=>r(3522).default.format(item)}'),
+    ('getActionData(){return this.detailData.itemInList||{}}',
+     'getActionData(){const item=this.detailData;return item.itemInList || '
+     '(item.id?{...item,flavor_info:item.flavor,vm_state:item["OS-EXT-STS:vm_state"]}:{});}'),
+    ('{extra_specs:a={}}=e,r=[{label:t("Flavor Name"),content:e.original_name},{label:t("RAM"),content:"".concat(e.ram/1024," GiB")},{label:t("VCPUs"),content:e.vcpus}]',
+     '{extra_specs:a={}}=e,spec=novaFlavor(this.detailData),r=[{label:"规格名称",content:spec.name},'
+     '{label:"vCPU",content:spec.cpu},{label:"内存",content:spec.ram},{label:"系统盘",content:spec.disk}]'),
+    ('a.default=a.BaseDetail=void 0;var l=n(r(562)),o=n(r(57)),s=n(r(27)),u=n(r(33)),',
+     'a.default=a.BaseDetail=void 0;const novaFlavor=r(3522).default.flavor;var l=n(r(562)),o=n(r(57)),s=n(r(27)),u=n(r(33)),'),
+    # A local instance has no Cinder volume list or volume snapshot quota.
+    ('componentDidMount(){this.fetchVolumes(),this.fetchInterfaces(),this.detailData.server_groups[0]&&this.fetchSeverGroup()}',
+     'componentDidMount(){this.props.rootStore.checkEndpoint("cinder")&&this.fetchVolumes(),this.fetchInterfaces(),this.detailData.server_groups?.[0]&&this.fetchSeverGroup()}'),
+    ('var t=[P.default.fetchProjectCinderQuota(),e.isBootFromVolume?e.volumeStore.fetchList({serverId:e.item.id}):null]',
+     'var t=e.isBootFromVolume?[P.default.fetchProjectCinderQuota(),e.volumeStore.fetchList({serverId:e.item.id})]:[{},null]'),
     ('a.powerState=f;var p={enroll:', 'a.powerState=f;\n'+power_status+'\nvar p={enroll:'),
     ('get actionConfigs(){return p.default}get detailInfos(){return[{title:t("Node Name")',
      'componentDidMount(){super.componentDidMount();this.powerWatch=u.watchNodePower(this)}'
@@ -287,7 +395,22 @@ configure('compute', [
 index=(source/'index.html').read_text()
 index=index.replace('<html lang="en">','<html lang="zh-CN">')
 index=index.replace('</head>','<link rel="stylesheet" href="/baremetal-dashboard.css"></head>')
-log_script=(root/'online-logs.js').read_text()+'\n'+(root/'log-entry.js').read_text()
+log_script=(root/'vm-capacity.js').read_text()+'\n'+(root/'guest-login.js').read_text()+'\n'+(root/'online-logs.js').read_text()+'\n'+(root/'log-entry.js').read_text()
+# The terminal and its entry point require a matching explicitly enabled API.
+import os
+import shutil
+if os.getenv("SKYLINE_WEBSSH_ENABLED") == "1":
+    terminal = root / 'webssh'
+    if any(f.is_symlink() for f in terminal.rglob('*')):
+        raise RuntimeError('Unexpected terminal asset symlink')
+    files = ('index.html', 'terminal.js', 'terminal.css', 'vendor/xterm.js',
+             'vendor/xterm.css', 'vendor/addon-fit.js', 'vendor/LICENSE-xterm.txt',
+             'vendor/LICENSE-addon-fit.txt', 'vendor/VERSIONS.txt')
+    for rel in files:
+        dest = target / 'webssh' / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(terminal / rel, dest)
+    log_script = 'window.siteWebSSHEnabled=true;\n' + log_script
 (target/'baremetal-events.js').write_text(log_script)
 index=index.replace('</body>','<script defer src="/baremetal-events.js"></script></body>')
-(target/'index.html').write_text(index.replace('<title>Cloud</title>','<title>OpenStack Skyline · 裸机管理</title>'))
+(target/'index.html').write_text(index.replace('<title>Cloud</title>','<title>OpenStack Skyline · 算力管理</title>'))

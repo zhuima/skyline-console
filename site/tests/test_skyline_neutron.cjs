@@ -9,17 +9,18 @@ const dir = process.argv[2];
 if (!dir) throw Error('Specify the built console directory.');
 const bundles = {};
 const modules = {};
-for (const name of ['main','base','basic','network','common']) {
+for (const name of ['main','base','basic','network','common','compute']) {
   const file = path.join(dir,name+'.bundle.1663167892.js');
   const text = bundles[name] = fs.readFileSync(file, 'utf8');
   assert.equal(zlib.gunzipSync(fs.readFileSync(file+'.gz')).toString('utf8'),text);
   const script = new vm.Script(text, {filename: file});
   if(name === 'main') continue;
   const window = {};
-  script.runInNewContext({window,t:s=>s},{timeout:2000});
+  script.runInNewContext({window,t:s=>s,setTimeout},{timeout:2000});
   Object.assign(modules,window.webpackJsonp[0][1]);
 }
 const identity = x=>x;
+const catalog = {};
 const mocked = {
   0: {createElement:()=>null, Component:class {constructor(props){this.props=props;}}},
   19: Object.defineProperty, 21: x=>({default:x}),
@@ -28,14 +29,14 @@ const mocked = {
   44: Object.getOwnPropertySymbols, 45: Object.getOwnPropertyDescriptors,
   46: Object.defineProperties, 51: identity, 57: ()=>Array.prototype.map,
   62: (obj,keys)=>Object.fromEntries(Object.entries(obj).filter(([k])=>!keys.includes(k))),
-  65: Promise, 76:{qosEndpoint:()=>false}, 90: ()=>Array.prototype.indexOf,
+  65: Promise, 76:{qosEndpoint:()=>false,getOriginEndpoint:key=>catalog[key]}, 90: ()=>Array.prototype.indexOf,
   160: WeakMap, 228:{createAndMore:(network,subnet)=>({network,subnet})},
   336: {associateFip:identity,edit:(_id,edit)=>edit},
   406: {inject:()=>identity,observer:identity},407:{list:{data:[]}},
   556: {ipValidate:{},nameTypeValidate:{}},
   605: {physicalNetworkArray:['flat'],segmentationNetworkArray:[],segmentationNetworkRequireArray:[],
         getAllocationPools:identity,getHostRouters:identity},
-  1193: {ModalAction:class{}},1203:{checkSystemAdmin:()=>true},
+  1193: {ModalAction:class{},StepAction:class{}},1203:{checkSystemAdmin:()=>true},
   1571:{availableZones:[]}
 };
 function load(id) {
@@ -71,10 +72,63 @@ assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['/network']);
 menu.hasAdminPageRole = true;
 delete menu.rootStore.endpoints.neutron;
 assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['overviewAdmin','computeAdmin','/identity']);
-assert(!bundles.main.includes('e.skylineExtensionClient.servers(),e.portClient.list(t)'));
-assert(!bundles.network.includes('t("Create Instance")'));
-assert(!bundles.network.includes('t("Show Instance")'));
-console.log('PASS: bundle syntax + gzip, project and admin routes, missing-service fallback, topology');
+const endpoints=menu.rootStore.endpoints;
+endpoints.neutron='test';
+endpoints.nova='test';
+assert(!menu.originMenu.some(item=>item.key==='compute'), 'Glance unavailable');
+endpoints.glance='test';
+routes.clear();
+menu.originMenu.forEach(visit);
+assert.notEqual(routes.get('compute'),routes.get('computeAdmin'));
+const visibleKeys=key=>normalized(menu.originMenu.find(group=>group.key===key).children
+  .filter(item=>!item.sidebarAlias).map(item=>item.key));
+assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),
+  ['overviewAdmin','computeAdmin','compute','vmCatalog','/network','/identity']);
+assert.deepEqual(visibleKeys('computeAdmin'),['baremetalNodeAdmin']);
+assert.deepEqual(visibleKeys('compute'),['instanceAdmin','keypair','serverGroup','hypervisorAdmin','aggregateAdmin']);
+assert.deepEqual(visibleKeys('vmCatalog'),['imageAdmin','flavorAdmin','instanceSnapshotAdmin']);
+assert.deepEqual(visibleKeys('/network'),['network','securityGroup','router','fip','port','networkTopo','networkAdmin']);
+const scopeLinks=menu.originMenu.flatMap(group=>(group.children||[]).filter(item=>item.sidebarAlias));
+assert.equal(scopeLinks.length,9);
+for(const alias of scopeLinks) {
+  const section=menu.originMenu.find(group=>group.children?.some(item=>item.key===alias.sidebarAlias));
+  const main=section.children.find(item=>item.key===alias.sidebarAlias);
+  assert(!main.sidebarAlias);
+  assert.equal(alias.scopeLink,main.path);
+  assert.equal(main.scopeLink,alias.path);
+  assert(!alias.hidden,'route registration must include alternate scopes');
+}
+assert(body.includes('if(e.sidebarAlias)return null;'));
+assert(body.includes('e[1].sidebarAlias||e[1].key'));
+assert.equal(routes.get('instanceCreate'),'/compute/instance/create');
+assert(routes.get('instanceDetail').test('/compute/instance/detail/id-1'));
+assert(routes.get('instanceDetailAdmin').test('/compute/instance-admin/detail/id-1'));
+assert.equal(routes.get('imageCreateAdmin'),'/compute/image-admin/create');
+assert.equal(routes.get('imageCreate'),'/compute/image/create');
+assert(!routes.has('ironicCreate'));
+assert.equal(routes.get('overviewAdmin'),'/base/overview-admin');
+assert.equal(routes.get('networkTopo'),'/network/topo');
+assert.equal(routes.get('networkAdmin'),'/network/networks-admin');
+for(const [key,route] of Object.entries({
+  instance:'instance',instanceCreate:'instance/create',instanceAdmin:'instance-admin',
+  image:'image',imageAdmin:'image-admin',flavor:'flavor',flavorAdmin:'flavor-admin',
+  flavorCreateAdmin:'flavor-admin/create',keypair:'keypair',hypervisorAdmin:'hypervisors-admin',
+  aggregateAdmin:'aggregates-admin',baremetalNodeAdmin:'baremetal-node-admin',
+})) assert.equal(routes.get(key),'/compute/'+route);
+menu.isAdminPage=false;
+assert(menu.originMenu.some(item=>item.key==='computeAdmin'), 'admin can navigate back');
+menu.hasAdminPageRole=false;
+assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['compute','vmCatalog','/network']);
+assert.deepEqual(visibleKeys('compute'),['instance','keypair','serverGroup']);
+assert.deepEqual(visibleKeys('vmCatalog'),['image','flavor','instanceSnapshot']);
+assert.deepEqual(visibleKeys('/network'),['network','securityGroup','router','fip','port','networkTopo']);
+assert(!menu.originMenu.some(group=>group.children?.some(item=>item.scopeLink)));
+routes.clear();
+menu.originMenu.forEach(visit);
+assert(routes.has('instanceCreate'));
+for(const key of ['baremetalNodeAdmin','flavorCreateAdmin','instanceAdmin','/identity','networkAdmin'])
+  assert(!routes.has(key));
+console.log('PASS: bundle syntax + gzip, project and admin routes, missing-service fallback, Nova and standalone Ironic');
 const {CreateNetwork} = load(1570);
 const net = new CreateNetwork();
 net.state={}; net.currentProjectId='tenant';
@@ -108,7 +162,14 @@ const {Edit} = load(3569);
 const edit = new Edit();
 edit.item = fip.item;
 assert.deepEqual(normalized(edit.onSubmit({description:'test'})),{description:'test'});
-console.log('PASS: floating IP association to port, edit without QoS');
+Object.assign(catalog,{nova:'test',glance:'test'});
+assert.equal(fip.defaultValue.resourceType,'instance');
+assert.deepEqual(normalized(fip.resourceTypeMap.map(option=>option.value)),['instance','port']);
+const instanceFip=fip.onSubmit({...fip.defaultValue,port:{selectedRows:[
+  {port_id:'vm-port',fixed_ip_address:'10.0.0.3'}
+]}});
+assert.deepEqual(normalized(instanceFip),{id:'fip1',port_id:'vm-port',fixed_ip_address:'10.0.0.3'});
+console.log('PASS: floating IP association to port or instance, edit without QoS');
 async function checkTopo() {
   const calls = [];
   mocked[228].NetworkStore = class {
@@ -122,8 +183,30 @@ async function checkTopo() {
     while(!result.done) result=iterator.next(await result.value);
     return result.value;
   };
+  const {Attach} = load(3573);
+  assert(await Attach.allowed({device_id:''}));
+  assert(!await Attach.allowed({device_id:'vm1'}));
+  delete catalog.nova;
+  assert(!await Attach.allowed({device_id:''}));
+  // Exercise the emitted topology service selection with and without Nova.
+  const source=bundles.main;
+  const start=source.indexOf('e.routerClient.list(t),',source.indexOf('fetchTopo(){'));
+  const serverExpr=source.slice(start+'e.routerClient.list(t),'.length,
+    source.indexOf(',e.portClient.list(t)',start));
+  const selectServers=vm.runInNewContext('(e,n)=>'+serverExpr);
+  let queries=0;
+  const servers=()=>{queries++;return {servers:[{id:'vm1'}]};};
+  const getServers=()=>selectServers({skylineExtensionClient:{servers}},id=>mocked[id]);
+  assert.equal(getServers().servers.length,0);
+  assert.equal(queries,0);
+  catalog.nova='test';
+  assert.equal(getServers().servers[0].id,'vm1');
+  assert.equal(queries,1);
   const {Topology} = load(3780);
   const topo=new Topology({match:{params:{}}});
+  assert.equal(topo.enableNova,false);
+  topo.props.rootStore={endpoints:catalog};
+  assert.equal(topo.enableNova,true);
   topo.renderG6=()=>calls.push('render');
   await topo.initTopo();
   assert.deepEqual(calls, ['subnets','render','routers','render']);
@@ -131,6 +214,29 @@ async function checkTopo() {
   topo.componentWillUnmount();
   await pending;
   assert.deepEqual(calls, ['subnets','render','routers','render','subnets']);
-  console.log('PASS: topology fetch order and navigation during fetch');
+  console.log('PASS: topology, Nova instance query and port attachment, navigation during fetch');
+  const {StepCreate}=load(1253);
+  const create=new StepCreate();
+  create.props={rootStore:{checkEndpoint:key=>!!catalog[key]}};
+  create.state={data:{}};
+  create.setState=data=>Object.assign(create.state,data);
+  const requests=[];
+  create.projectStore={
+    fetchProjectNovaQuota:async()=>requests.push('nova'),
+    fetchProjectCinderQuota:async()=>requests.push('cinder')
+  };
+  assert(await StepCreate.allowed(null,{isAdminPage:false}));
+  assert(!await StepCreate.allowed(null,{isAdminPage:true}));
+  assert.equal(StepCreate.path(),'/compute/instance/create');
+  assert.equal(load(1195).canCreateIronicByEndpoint(),false);
+  await create.getQuota();
+  assert.equal(create.state.quotaLoading,false);
+  assert.deepEqual(requests,['nova']);
+  const data={source:{value:'image'},image:{selectedRowKeys:['img-id']}};
+  assert.deepEqual(normalized(create.getVolumeAndImageData(data)),{imageRef:'img-id'});
+  catalog.cinder='test';
+  await create.getQuota();
+  assert.deepEqual(requests,['nova','nova','cinder']);
+  console.log('PASS: project VM wizard, local image boot, optional Cinder quotas');
 }
 checkTopo().catch(err=>{console.error(err);process.exitCode=1;});

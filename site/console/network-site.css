@@ -1,0 +1,29 @@
+.sl-network-guide,
+.sl-network-intro,
+.sl-network-guide nav {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 16px;
+}
+.sl-network-guide {
+  justify-content:space-between;
+  padding:12px 16px;
+  margin-bottom:12px;
+  background:#fff;
+  border:1px solid #e6ebf2;
+  border-radius:6px;
+  font-size:13px;
+  line-height:1.65;
+  color:#516176;
+}
+.sl-network-intro {gap:4px 12px}
+.sl-network-intro strong {font-weight:600;color:#202e40}
+.sl-network-guide nav a {display:inline-flex;align-items:center;min-height:26px}
+.sl-network-guide a,.sl-network-subnets a {white-space:nowrap}
+.sl-network-subnets {display:inline-flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+@media (max-width:680px) {
+  .sl-network-guide {padding:10px 12px}
+  .sl-network-guide nav a {min-height:36px}
+  .sl-network-intro {flex-direction:column;align-items:flex-start}
+}
