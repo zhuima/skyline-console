@@ -6,7 +6,7 @@ const {deploymentEvents,deploymentGroups,bootSummary,flowSummary,StepTrack,Confi
     ';return {deploymentEvents,deploymentGroups,bootSummary,flowSummary,StepTrack,ConfirmedChecks}')(
     {},()=>({createElement:(type,props,...children)=>({type,props,children})}));
 const node={name:'lab-node',uuid:'10000000-0000-4000-8000-000000000002',provision_state:'active',
-  deploy_interface:'direct',boot_interface:'ipxe',provision_updated_at:'2020-06-10T04:55:53Z'};
+  properties:{root_device:{wwn:'fixture-disk'}},deploy_interface:'direct',boot_interface:'ipxe',provision_updated_at:'2020-06-10T04:55:53Z'};
 const end=Date.parse(node.provision_updated_at);
 const stamp=offset=>new Date(end+offset*1000).toISOString();
 const event=(seconds,source,message,detail,extra={})=>({
@@ -54,9 +54,15 @@ const retry=extract([init,login,event(550,'Ironic','开始重装系统','active 
 assert.match(bootSummary(retry),/首次初始化待核验\s+SSH 登录待核验/);
 
 const calls=[];
-const {needsFreshDrive,readConfigDrive,Action}=new Function('u','s',source('skyline-states.js')+
-  ';return {needsFreshDrive,readConfigDrive,Action:f}')({ModalAction:class{}},
-  {default:{changeProvision:async(uuid,body)=>calls.push({uuid,body})}});
+const {needsFreshDrive,readConfigDrive,Action}=new Function('u','s','r','skylineIronic',source('skyline-states.js')+
+  ';return {needsFreshDrive,readConfigDrive,Action:f}')({ModalAction:class{constructor(){this.item=node;}}},
+  {default:{changeProvision:async(uuid,body)=>calls.push({uuid,body})}},
+  ()=>({createElement:(tag,props,...children)=>({tag,props,children})}),
+  async(method,path)=>{
+    assert.equal(method,'GET');
+    assert(path.startsWith('/nodes/'+node.uuid+'?fields='));
+    return node;
+  });
 assert.equal(needsFreshDrive(node,'rebuild'),true);
 assert.equal(needsFreshDrive({...node,instance_info:{image_source:'Ubuntu.img?rev=1'}},'rebuild'),true);
 assert.equal(needsFreshDrive({...node,uuid:'other-node'},'rebuild'),false);

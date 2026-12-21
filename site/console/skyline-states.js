@@ -102,22 +102,84 @@ async function siteConfig(node,ports,values){
     networks:[{id:'lan-v4',type:'ipv4_dhcp',link:'lan'}],services:[]},
     user_data:'#cloud-config\n'+JSON.stringify(cloud)+'\n'};
 }
-async function prepareAccount(item,values){
-  const id=encodeURIComponent(item.uuid);
-  const [node,result]=await Promise.all([
-    skylineIronic('GET','/nodes/'+id+'?fields=uuid,name,provision_state,target_provision_state,maintenance,instance_info,properties'),
-    skylineIronic('GET','/ports?node='+id+'&fields=node_uuid,address,pxe_enabled')
-  ]);
+// Ironic can override the node's root-device hint for one instance. A hint
+// is a selection rule, not evidence that the hardware currently matches.
+function diskHints(node){
+  const override=node?.instance_info?.root_device;
+  const hints=override&&Object.keys(override).length?override:node?.properties?.root_device;
+  if(!hints||typeof hints!=='object'||Array.isArray(hints))return [];
+  const keys=Object.keys(hints).sort();
+  if(!keys.length||keys.some(k=>!['string','number','boolean'].includes(typeof hints[k])||
+    !String(hints[k]).trim()))return [];
+  return keys.map(k=>[k,hints[k]]);
+}
+function diskImpact(node,custom){
+  const h=r(0).createElement;
+  const hints=diskHints(node);
+  const hardware=node.extra?.hardware_inventory||{};
+  const rows=v=>Array.isArray(v)?v.filter(e=>e&&typeof e==='object'):[];
+  const wwn=hints.find(([key])=>key==='wwn')?.[1];
+  const matches=d=>typeof wwn==='string'&&typeof d.wwn==='string'&&
+    d.wwn.toLowerCase()===wwn.toLowerCase();
+  const previous=hardware.previous_storage;
+  const current=[...rows(hardware.volumes),...rows(hardware.drives)];
+  const history=[...rows(previous?.volumes),...rows(previous?.drives)];
+  const old=history.filter(matches);
+  const incomplete=hardware.storage_status==='controller_unavailable'||hardware.collection_status==='partial';
+  const describe=d=>{
+    const bytes=Number(d.capacity_bytes);
+    const capacity=bytes>=1e12?+(bytes/1e12).toFixed(2)+' TB':bytes>=1e9?+(bytes/1e9).toFixed(1)+' GB':'';
+    const title=[d.name,capacity,d.raid_type||d.protocol].filter(Boolean).join(' · ');
+    return h('div',null,title,d.serial_number&&h('div',null,'SN '+d.serial_number));
+  };
+  const labels={wwn:'WWN',serial:'序列号',name:'设备名',model:'型号',size:'容量 (GiB)'};
+  const image=node.instance_info?.image_type;
+  const caution=!hints.length?'未指定系统盘，无法提交。请先在「编辑 → 硬件属性」配置系统盘 WWN。':
+    rows(node.target_raid_config?.logical_disks).some(d=>d.is_root_volume)?
+      'RAID 根卷可能优先于系统盘选择条件，请先核对阵列配置。':
+    incomplete?'存储清单不完整，请先核对 RAID 逻辑盘与系统盘的对应关系。':
+    !wwn||current.filter(matches).length!==1?'当前资产未能唯一匹配系统盘，写入前请核对目标磁盘。':'';
+  return h('div',{className:'bm-disk-impact','aria-live':'polite'},
+    h('div',{className:'bm-disk-system'},
+      h('strong',null,!hints.length?'系统盘未指定':image==='whole-disk'?'系统盘将整盘覆盖':'系统盘将写入镜像'),
+      hints.map(([k,v])=>h('code',{key:k},(labels[k]||k)+' '+String(v))),
+      hints.length>0&&h('div',null,'同盘的数据分区也有丢失风险，请先备份。')),
+    h('div',null,
+      h('strong',null,custom?'独立数据盘需核对脚本':'独立数据盘默认不格式化'),
+      h('div',null,custom?'自定义初始化脚本可分区、格式化或挂载其他磁盘。请核对 ConfigDrive 和镜像。':
+        '标准初始化不分区、不恢复挂载。装机后请核对挂载点。')),
+    caution&&h('div',{className:'bm-disk-caution'},caution),
+    !!(current.length||old.length)&&h('details',null,
+      h('summary',null,'查看磁盘快照'),
+      h('div',null,'仅供核对，RAID 成员盘不能视为独立数据盘。'),
+      current.length>0&&h('div',null,h('strong',null,'资产快照'),
+        ...current.map((d,i)=>h('div',{key:'now'+i},describe(d),matches(d)?'WWN 匹配':''))),
+      old.length===1&&h('div',null,h('strong',null,'历史 WWN 匹配',previous.collected_at?' · '+String(previous.collected_at).slice(0,10):''),describe(old[0]))));
+}
+async function checkedInstallNode(item,reviewed){
+  const node=await skylineIronic('GET','/nodes/'+encodeURIComponent(item.uuid)+'?fields=uuid,name,provision_state,target_provision_state,maintenance,instance_info,properties');
   if(!node||node.uuid!==item.uuid||node.name!==item.name||node.provision_state!==item.provision_state||
     node.target_provision_state||node.maintenance)throw new InstallInputError('节点状态或名称已改变，请刷新后重新核对。');
-  if(!node.properties?.root_device||!Object.keys(node.properties.root_device).length)
-    throw new InstallInputError('请先在节点编辑页指定系统盘，避免误覆盖其他磁盘。');
+  const current=diskHints(node);
+  if(!current.length||!reviewed.length)throw new InstallInputError('请先在节点编辑页指定系统盘，避免误覆盖其他磁盘。');
+  if(JSON.stringify(current)!==JSON.stringify(reviewed))
+    throw new InstallInputError('系统盘选择条件已变更，请关闭窗口并刷新后重新核对。');
+  return node;
+}
+async function prepareAccount(item,values,reviewed){
+  const [node,result]=await Promise.all([
+    checkedInstallNode(item,reviewed),
+    skylineIronic('GET','/ports?node='+encodeURIComponent(item.uuid)+'&fields=node_uuid,address,pxe_enabled')
+  ]);
   return siteConfig(node,result?.ports||[],values);
 }
+
 class f extends u.ModalAction {
   constructor() {
     super(...arguments);
+    this.reviewedDisk=diskHints(this.item);
     this.onValuesChange=change=>{
+      if(Object.hasOwn(change,'target'))this.reviewedDisk=diskHints(this.item);
       if(Object.hasOwn(change,'siteMode')||Object.hasOwn(change,'target')){
         this.clearPasswords();
         this.resetFormValue?.(['passwordAccess','osPublicKey','configdrive','confirmation']);
@@ -134,12 +196,14 @@ class f extends u.ModalAction {
         if(['active','rebuild','deleted'].includes(target)&&confirmation!==(name||uuid))
           throw new InstallInputError('节点名称不匹配。');
         if(['active','rebuild'].includes(target)){
+          const reviewed=this.reviewedDisk;
           if(siteMode==='key'||siteMode==='password'){
-            body.configdrive=await prepareAccount(this.item,values);
+            body.configdrive=await prepareAccount(this.item,values,reviewed);
           }else if(siteMode==='custom'){
             let drive;
             try {drive=readConfigDrive(configdrive,needsFreshDrive(this.item,target));}
             catch(err){throw new InstallInputError(err.message);}
+            await checkedInstallNode(this.item,reviewed);
             if(drive)body.configdrive=drive;
           }else throw new InstallInputError('请选择初始化方式。');
         }
@@ -163,7 +227,7 @@ class f extends u.ModalAction {
   get name(){return t("Manage State")}
   get initialMode(){return this.item.instance_info?.image_source&&!isSiteImage(this.item)?'custom':'key'}
   get defaultValue(){const {name,uuid,provision_state}=this.item;return {name:name||uuid,stage:provision_state,
-    siteMode:this.initialMode,osUser:'ubuntu',passwordAccess:'console',warning:'启用自动清理时可能擦除磁盘，请先核对清理配置。'}}
+    siteMode:this.initialMode,osUser:'ubuntu',passwordAccess:'console',warning:'若启用自动清理，系统盘和数据盘都可能被擦除。请先核对清理策略。'}}
   get stateOptions(){return (transitions[this.item.provision_state]||[]).map(value=>({value,label:labels[value]}))}
   get formItems(){
     const node=this.item.name||this.item.uuid;
@@ -174,11 +238,14 @@ class f extends u.ModalAction {
       {name:'target',label:'操作',type:'select',required:true,options:this.stateOptions,
        onChange:value=>this.setState({skylineTarget:value})}
     ];
-    if (target==='provide') items.push({name:'warning',label:'提示',type:'label',content:'启用自动清理时可能擦除磁盘，请先核对清理配置。'});
+    if (['provide','deleted'].includes(target)) items.push({
+      name:'warning',label:'磁盘处理',type:'label',content:this.defaultValue.warning
+    });
     if (['active','rebuild'].includes(target)) {
       const mode=this.state?.siteMode||this.initialMode;
       items.push({name:'siteMode',label:'初始化方式',type:'radio',required:true,options:[
         {value:'key',label:'SSH 公钥'},{value:'password',label:'初始密码'},{value:'custom',label:'高级配置'}]});
+      items.push({name:'diskImpact',label:'磁盘处理',type:'label',content:diskImpact(this.item,mode==='custom')});
       if(mode==='custom'){
         const required=needsFreshDrive(this.item,target);
         items.push({name:'configdrive',label:'ConfigDrive',type:'textarea',maxLength:1048576,required,rows:5,
@@ -205,8 +272,9 @@ class f extends u.ModalAction {
     }
     if (['active','rebuild','deleted'].includes(target)) items.push({
       name:'confirmation', label:'确认目标',type:'input',required:true,
-      placeholder:'请输入 '+node, extra:'这会影响系统盘数据。请核对系统盘 WWN、镜像和控制台，并输入 '+node+' 确认。',
-      validator:(_,v)=>v===node?Promise.resolve():Promise.reject('请输入完整节点名称 '+node)
+      placeholder:'请输入 '+node, extra:target==='deleted'?'卸载会回收部署，请核对备份和清理策略。':'确认已核对系统盘和备份后，输入完整节点名。',
+      validator:(_,v)=>target!=='deleted'&&!diskHints(this.item).length?Promise.reject('请先指定系统盘 WWN。'):
+        v===node?Promise.resolve():Promise.reject('请输入完整节点名称 '+node)
     });
     return items;
   }

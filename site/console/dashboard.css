@@ -375,3 +375,13 @@ a.bm-install-state:hover{text-decoration:underline}
 .bm-deploy-drawer nav button[data-state=busy] .bd-index{color:white;background:#176bd4}
 .bm-deploy-drawer nav button[data-state=fail] .bd-name{color:#aa202d}
 .bm-deploy-drawer .bd-head .bi-ratio{font-size:12px}
+
+/* Scoped to the bare metal install / rebuild form. */
+.bm-disk-impact{margin-bottom:16px;padding:10px 12px;border:1px solid #dfe6ef;border-radius:6px;background:#f8fafc;color:#45566e;font-size:13px;line-height:1.55;white-space:normal;overflow-wrap:anywhere}
+.bm-disk-impact strong{color:#193453;font-weight:600}
+.bm-disk-impact .bm-disk-system{border-bottom:1px solid #e1e6ed;padding-bottom:7px;margin-bottom:7px}
+.bm-disk-impact .bm-disk-system strong{color:#b1261d}
+.bm-disk-impact code{display:block;color:#22354d;font-size:12px;user-select:all;word-break:break-all}
+.bm-disk-impact .bm-disk-caution{color:#8e4806;margin-top:6px}
+.bm-disk-impact summary{cursor:pointer;color:#115abe;margin-top:4px;width:fit-content}
+.bm-disk-impact details>div{margin-top:4px;font-size:12px;user-select:text}

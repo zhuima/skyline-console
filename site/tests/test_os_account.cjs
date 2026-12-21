@@ -32,6 +32,7 @@ function fixture({item=node, fresh=item, ports=[pxe], secure=true, readError, wr
     resetFormValue(names) { cleared.push(...names); }
   }
   const Action = script.runInNewContext({
+    r:()=>({createElement:(tag,props,...children)=>({tag,props,children})}),
     u:{ModalAction}, t:text=>text, siteCrypt:bcrypt, isSecureContext:secure, crypto:webcrypto, atob,
     skylineIronic:async (method, path, body) => {
       reads.push({method,path,body});
@@ -202,4 +203,50 @@ test('read and write failures hide upstream payloads and clear both password cop
     assert.equal(f.writes.length,failure==='readError'?0:1);
     verifyCleared(f);
   }
+});
+
+test('disk impact separates the write target, historical inventory and independent data disks',async()=>{
+  const item={...node,instance_info:{...node.instance_info,image_type:'whole-disk'},
+    extra:{hardware_inventory:{storage_status:'controller_unavailable',
+      drives:[{name:'NVMe',capacity_bytes:3840000000000,serial_number:'NV-TEST'}],
+      previous_storage:{collected_at:'2026-04-04T00:00:00Z',drives:[
+        {wwn:'test-disk',name:'/dev/sda',capacity_bytes:480000000000},
+        {wwn:'other',name:'ignored-previous'}]}}}};
+  const {action,reads}=fixture({item});
+  const impact=()=>JSON.stringify(action.formItems.find(i=>i.name==='diskImpact')?.content);
+  assert.equal(impact(),undefined);
+  action.setState({skylineTarget:'rebuild'});
+  for(const s of ['系统盘将整盘覆盖','WWN test-disk','同盘','独立数据盘默认不格式化','不恢复挂载',
+    '存储清单不完整','3.84 TB','NV-TEST','历史 WWN 匹配','2026-04-04','/dev/sda','480 GB'])assert(impact().includes(s),s);
+  assert.doesNotMatch(impact(),/ignored-previous/);
+  action.setState({siteMode:'custom'});
+  assert.match(impact(),/自定义初始化脚本/);
+  assert.doesNotMatch(impact(),/默认不格式化/);
+  action.setState({skylineTarget:'deleted'});
+  assert.equal(impact(),undefined);
+  assert.match(action.formItems.find(i=>i.name==='warning').content,/数据盘都可能被擦除/);
+  assert.deepEqual(reads,[]);
+});
+
+test('missing or changed disk selection never reaches Ironic in any initialization mode',async()=>{
+  for (const mode of [keyValues,passwordValues,{siteMode:'custom',configdrive:'{"user_data":"#cloud-config"}'}]){
+    for (const properties of [{},{root_device:{wwn:' '}},{root_device:{wwn:'other-disk'}}]){
+      const f=fixture({fresh:{...node,properties}});
+      await assert.rejects(f.submit(mode),/系统盘/);
+      assert.equal(f.writes.length,0);
+    }
+  }
+  const override={...node,instance_info:{...node.instance_info,root_device:{wwn:'instance-hint'}}};
+  const f=fixture({item:override,fresh:node});
+  f.action.setState({skylineTarget:'rebuild'});
+  const notice=JSON.stringify(f.action.formItems.find(i=>i.name==='diskImpact').content);
+  assert.match(notice,/instance-hint/);
+  assert.doesNotMatch(notice,/test-disk/);
+  await assert.rejects(f.submit(keyValues),/已变更/);
+  assert.equal(f.writes.length,0);
+  const missing=fixture({item:{...node,properties:{}}});
+  missing.action.setState({skylineTarget:'rebuild'});
+  const fields=missing.action.formItems;
+  assert.match(JSON.stringify(fields.find(i=>i.name==='diskImpact').content),/未指定系统盘/);
+  await assert.rejects(fields.find(i=>i.name==='confirmation').validator(null,node.name),/系统盘/);
 });
