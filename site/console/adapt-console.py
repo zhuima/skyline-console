@@ -9,7 +9,11 @@ source=Path(sys.argv[1])
 target=Path(sys.argv[2])
 home='/base/overview-admin'
 # Build-time presentation only. Keep the route map and policy checks intact.
-vm_navigation = 'true' if os.getenv('SKYLINE_VM_NAV_ENABLED') == '1' else 'false'
+# Keep explicit all-VM settings compatible. By default only show the ECS sidebar.
+vm_setting = os.getenv('SKYLINE_VM_NAV_ENABLED')
+vm_navigation = 'true' if vm_setting == '1' else 'false'
+ecs_setting = os.getenv('SKYLINE_ECS_SIDEBAR_ENABLED', vm_setting)
+ecs_sidebar = 'true' if ecs_setting in (None, '1') else 'false'
 
 def configure(bundle, changes):
     path=next(source.glob(bundle+'.bundle.*.js'))
@@ -63,6 +67,11 @@ get originMenu(){
             // In the pinned wheel both port lists use "port".
             const original=section(group.children,key==="portAdmin"?"port":key);
             const item={...original,key,name};
+            if(key==="baremetalNodeAdmin"){
+                const names={baremetalNodeDetailAdmin:"物理服务器详情",
+                    baremetalNodeCreateAdmin:"登记物理服务器",baremetalNodeEditAdmin:"编辑物理服务器"};
+                item.children=original.children.map(child=>({...child,name:names[child.key]||child.name}));
+            }
             if(key==="instance")item.children=original.children.filter(child=>child.key!=="ironicCreate");
             return item;
         };
@@ -77,22 +86,29 @@ get originMenu(){
             ];
         };
         const sections=[];
+        const hasCompute=ep.nova&&ep.glance;
+        const showECS=''' + ecs_sidebar + ''';
         if(adminUI){
+            const infrastructure=[leaf(adminCompute,"baremetalNodeAdmin","物理服务器")];
+            if(hasCompute){
+                // Keep authorized deep links even when the VM sidebar is disabled.
+                infrastructure.push(
+                    {...leaf(adminCompute,"hypervisorAdmin","计算节点"),sidebarHidden:!showECS},
+                    {...leaf(adminCompute,"aggregateAdmin","主机聚合"),sidebarHidden:!showECS}
+                );
+            }
             sections.push(section(admin,"overviewAdmin"),{
-                ...adminCompute,name:"计算管理",path:"/compute-admin",
-                children:[leaf(adminCompute,"baremetalNodeAdmin","裸金属服务器")]
+                ...adminCompute,name:"基础设施",path:"/compute-admin",
+                icon:section(admin,"storageAdmin").icon,children:infrastructure
             });
         }
-        if(ep.nova&&ep.glance){
+        if(hasCompute){
             const vm=(key,name,preferAdmin=true)=>paired(
                 leaf(projectCompute,key,name),adminUI&&leaf(adminCompute,key+"Admin",name),preferAdmin);
-            const guests=[...vm("instance","云主机列表"),leaf(projectCompute,"keypair","SSH 密钥对"),
+            const guests=[...vm("instance","云主机 ECS"),leaf(projectCompute,"keypair","SSH 密钥对"),
                 ...vm("serverGroup","云主机组",false)];
-            if(adminUI)guests.push(leaf(adminCompute,"hypervisorAdmin","计算节点"),
-                leaf(adminCompute,"aggregateAdmin","主机聚合"));
-            const vmSection={...projectCompute,sidebarHidden:!''' + vm_navigation + '''};
-            sections.push({...vmSection,name:"云主机",children:guests},{
-                ...vmSection,key:"vmCatalog",name:"镜像与规格",path:"/compute-catalog",
+            sections.push({...projectCompute,sidebarHidden:!showECS,name:"计算服务",children:guests},{
+                ...projectCompute,sidebarHidden:!''' + vm_navigation + ''',key:"vmCatalog",name:"镜像与规格",path:"/compute-catalog",
                 icon:section(projects,"storage").icon,
                 children:[...vm("image","镜像模板"),...vm("flavor","资源规格"),
                     ...vm("instanceSnapshot","云主机快照")]
@@ -108,7 +124,13 @@ get originMenu(){
             if(adminUI)children.push(leaf(adminNetwork,"networkAdmin","提供商网络"));
             sections.push({...projectNetwork,name:"网络管理",children});
         }
-        if(adminUI)sections.push(section(admin,"/identity"));
+        if(adminUI){
+            // A top-level leaf needs hasChildren:false to survive Skyline's menu filter.
+            sections.push(section(admin,"/identity"),{
+                ...section(admin,"overviewAdmin"),key:"systemHealthAdmin",name:"系统健康",
+                path:"/base/system-health-admin",icon:section(admin,"/monitorCenterAdmin").icon
+            });
+        }
         return sections;
     }
 '''
@@ -166,13 +188,17 @@ configure('basic', [
 
 # Retain Skyline's admin route, menu and role guard. Replace its cloud-only overview.
 dashboard=(root/'dashboard.js').read_text().strip()
+system_health=(root/'system-health.js').read_text().strip()
+admin_overview_route='{path:"".concat(t,"/overview-admin"),component:g.default,exact:!0}'
 configure('base', [
+    (admin_overview_route, admin_overview_route+
+     ',{path:"".concat(t,"/system-health-admin"),component:('+system_health+')(D(0)),exact:!0}'),
     ('path:"".concat(t,"/overview"),component:T.default,exact:!0',
      'path:"".concat(t,"/overview"),redirect:{from:"/base/overview",to:"/network/networks",exact:!0}'),
     ('g=e(D(2015)),t="/base"', 'g={default:('+dashboard+')(D(0),D(201).Link,'+vm_navigation+')},t="/base"'),
 ])
 (target/'baremetal-dashboard.css').write_bytes(b'\n'.join((root/file).read_bytes() for file in
-    ('dashboard.css','skyline-power-history.css','skyline-help.css','nova-actions.css','guest-login.css','network-site.css','vm-capacity.css')))
+    ('dashboard.css','skyline-power-history.css','skyline-help.css','nova-actions.css','guest-login.css','network-site.css','vm-capacity.css','system-health.css','physical-servers.css')))
 
 
 # Follow the authenticated service catalog. Keep stock policy checks.
@@ -310,12 +336,8 @@ class SummaryInspect extends a(1193).ConfirmAction {
 }
 var g={summaryBlockReason,SummaryInspect,bmcActions:[s.default,u.default,s.Reboot,f.default,SummaryInspect],rowActions:{firstAction:o.default,moreActions:[{action:h.default},{action:s.default},{action:u.default},{action:s.Reboot},{action:s.Emergency},{action:SummaryInspect},"""
 inventory_card=(root/'inventory-card.js').read_text()
-columns="""
-{title:"SN",dataIndex:"extra.hardware_inventory.serial_number",
- render:(value, row)=>row?.extra?.hardware_inventory?.serial_number || value || "—"},
-{title:"型号",dataIndex:"extra.hardware_inventory.model",
- render:(value, row)=>row?.extra?.hardware_inventory?.model || value || "—"}
-"""
+fleet_view=(root/'physical-servers.js').read_text()
+fleet_ports=(root/'physical-ports.js').read_text()
 # Ironic root_device can be a nested mapping. React needs display strings.
 def safe_fields(title):
     original='render:()=>a[e]})));return{title:t("'+title+'")'
@@ -324,6 +346,23 @@ def safe_fields(title):
 
 nova_action=(root/'nova-actions.js').read_text()
 configure('compute', [
+    # Change only the physical node list. 1.65+ exposes the Ironic lessee field.
+    ('var k=(f=class extends C.default{constructor(){super(...arguments),(0,I.default)(this,"bootDevice"',
+     fleet_ports+'\nvar k=(f=class extends C.default{constructor(){super(...arguments),(0,I.default)(this,"bootDevice"'),
+    (snippet(1225,'listDidFetch(e){var t=this;', 'changeProvision(e,t){'),
+     'listFetchByClient(params){return this.client.listDetail(params,{headers:{"X-Openstack-Ironic-Api-Version":"1.81"}})}'
+     'listDidFetch(items){return enrichPhysicalNodes(items,this.portClient)}'),
+    (snippet(3672,'class h extends u.default{constructor(){super(...arguments),','(0,o.default)(this,"updateFetchParams"'),
+     fleet_view+'\nconst fleet=physicalServers(r(0),r(201).Link,r(1271).default.Text,c);'
+     'class h extends u.default{get className(){return "pf-list"}'
+     'renderHeader(){return fleet.header(this.list)}get tableWidth(){return 1090}'
+     'getTableHeight(){return Math.max(212,super.getTableHeight()-(document.getElementById("pf-overview")?.offsetHeight||179)-18)}'
+     'constructor(){super(...arguments);this.getColumns=fleet.columns;'),
+    ('get actionConfigs(){return m.default}get searchFilters(){return[{label:t("Name"),name:"name"},{label:t("Power State")',
+     'get actionConfigs(){return m.default}get searchFilters(){return[{label:"设备名称",name:"name"},{label:"SN",name:"fleetSerial"},{label:t("Power State")'),
+    ('(z,"title",t("Create Node"))','(z,"title","登记物理服务器")'),
+    ('get title(){return t("Delete Node")}get name(){return t("Delete Node")}get isDanger(){return!0}get buttonText(){return t("Delete")}get actionName(){return t("Delete Node")}',
+     'get title(){return "移除设备登记"}get name(){return "移除设备登记"}get isDanger(){return!0}get buttonText(){return "移除登记"}get actionName(){return "移除设备登记"}'),
     # Keep the existing Nova resource helpers, remote-console client and i18n.
     (snippet(3522,'class m extends u.ConfirmAction{','},3523:function'),
      nova_action+'\na.default=novaAction(u.ConfirmAction,c,d.default,r(1228).default,p)'),
@@ -372,11 +411,8 @@ configure('compute', [
      'componentWillUnmount(){this.powerWatch?.stop();super.componentWillUnmount?.()}'
      'get className(){return "bm-node-detail"}get actionConfigs(){return p.default}get detailInfos(){return[{title:t("Node Name")'),
     ('dataIndex:"power_state",valueMap:u.powerState','dataIndex:"power_state",render:(value,node)=>u.powerBadge(value,node,"header")'),
-    ('dataIndex:"power_state",valueMap:c.powerState','dataIndex:"power_state",isStatus:false,render:c.powerBadge'),
     ('dataIndex:"provision_state",valueMap:u.provisioningState',
      'dataIndex:"provision_state",render:(value,node)=>u.provisionLabel(value,node,false)'),
-    ('dataIndex:"provision_state",valueMap:c.provisioningState',
-     'dataIndex:"provision_state",isStatus:false,render:(value,node)=>c.provisionLabel(value,node,true)'),
     ('get rightCards(){return[this.validateCard]}get baseInfoCard(){var e=[{label:t("Chassis ID")',
      'get rightCards(){return[...(r(1281).hasDeployment(this.detailData)?[this.deploymentCard]:[]),...(["redfish","ipmi"].includes(this.detailData?.driver)?[this.bmcCard]:[]),this.provisionCard,this.validateCard]}get baseInfoCard(){var e=[{label:t("Chassis ID")'),
     # Share the same guarded actions between the detail card, node menu and list.
@@ -387,8 +423,6 @@ configure('compute', [
     # Only the list is nested under a node. Writes go to /v1/portgroups/{uuid}.
     ('get client(){return u.default.ironic.nodes.portgroups}listFetchByClient(e,t){var{id:a}=t;return this.client.listDetail(a,e)}',
      'get client(){return u.default.ironic.portgroups}listFetchByClient(e,t){var{id:a}=t;return u.default.ironic.nodes.portgroups.listDetail(a,e)}'),
-    ('dataIndex:"name",routeName:"baremetalNodeDetailAdmin"',
-     'dataIndex:"name",routeName:"baremetalNodeDetailAdmin",width:"clamp(162px, 100vw - 1130px, 298px)"'),
     ('{title:t("Ironic Instance Name"),dataIndex:"instance_info.display_name"}',
      '{title:"SN",dataIndex:"extra.hardware_inventory.serial_number"}'),
     safe_fields('Properties'),
@@ -396,7 +430,6 @@ configure('compute', [
     ('var e,{driver_info:a={}}=this.detailData||{},r=',
      'var e,{driver_info:raw={}}=this.detailData||{},a=Object.fromEntries(Object.entries(raw).filter(([key])=>!/password|secret|token|private_key/i.test(key))),r='),
     ('[r.getBootDevice(t),r.client.states.list(t)', '[e.provision_state==="enroll"?null:r.getBootDevice(t),r.client.states.list(t)'),
-    ('{title:t("Ironic Instance Name"),dataIndex:"instance_info",render:e=>{var{display_name:t=""}=e||{};return t||"-"}}', columns),
     ('get leftCards(){return[this.baseInfoCard,this.driverCard,this.bootDeviceCard,',
      inventory_card+'get leftCards(){return[this.inventoryCard,this.baseInfoCard,this.driverCard,this.bootDeviceCard,'),
     (snippet(1406,'class z extends A.StepAction{','a.Create=z,'),node_form),

@@ -1,0 +1,111 @@
+/* Scoped to the standalone admin page. */
+#sy-health {
+  --blue:#0969e5; --ink:#19283e; --muted:#607189; --edge:#e5eaf2; --paper:#fff;
+  height:100%; min-height:0; overflow:auto; background:#f4f6fa; padding:22px 26px 26px;
+  color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums; container-type:inline-size;
+}
+#sy-health *{box-sizing:border-box}
+#sy-health button,#sy-health input{font:inherit;color:inherit}
+#sy-health button{appearance:none;cursor:pointer;background:transparent;border:0;padding:0}
+#sy-health button:focus-visible,#sy-health input:focus-visible{outline:2px solid #378bff;outline-offset:3px}
+#sy-health button:disabled{opacity:.65;cursor:wait}
+#sy-health svg{flex-shrink:0;vertical-align:middle}
+#sy-health .sy-head,#sy-health .sy-bar,#sy-health footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#sy-health h1{font-size:23px;line-height:1.4;margin:0 0 6px;font-weight:600;color:var(--ink)}
+#sy-health .sy-tools,#sy-health .sy-source,#sy-health label,#sy-health .sy-refresh,#sy-health footer span,#sy-health .sy-action,#sy-health .sy-alert{display:flex;align-items:center;gap:7px}
+#sy-health .sy-source{font-size:13px;color:var(--muted);flex-wrap:wrap;row-gap:2px}
+#sy-health .sy-source span{border-left:1px solid #ccd5e2;padding-left:13px;margin-left:6px;line-height:1.15}
+#sy-health .sy-tools{gap:20px;flex-wrap:wrap}
+#sy-health .sy-tools label{cursor:pointer;color:#485b74;font-size:13px}
+#sy-health input[type=checkbox]{appearance:none;position:relative;width:32px;height:18px;background:#a5b1c2;border-radius:20px;cursor:pointer;margin:0}
+#sy-health input[type=checkbox]:checked{background:var(--blue)}
+#sy-health input[type=checkbox]::before{content:"";position:absolute;inset:2px auto auto 2px;width:14px;height:14px;border-radius:50%;background:white}
+#sy-health input[type=checkbox]:checked::before{left:16px}
+#sy-health .sy-refresh{color:white;background:var(--blue);height:34px;padding:0 15px;border-radius:4px;justify-content:center;min-width:110px}
+#sy-health .sy-refresh:hover{background:#005ccc}
+#sy-health .sy-alert{color:#a63634;background:#fff2ef;border:1px solid #ffd1c9;padding:12px 16px;margin-top:18px;border-radius:5px}
+#sy-health .sy-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:19px 0}
+#sy-health .sy-all{--tone:#126adc;--tint:#eaf3ff}
+#sy-health .sy-ok{--tone:#087d59;--tint:#e6f7f0}
+#sy-health .sy-error{--tone:#cf3737;--tint:#ffeded}
+#sy-health .sy-unknown{--tone:#a66209;--tint:#fff4de}
+#sy-health .sy-metric,#sy-health .sy-panel{border:1px solid var(--edge);background:var(--paper);box-shadow:0 2px 6px #203c6406;border-radius:7px}
+#sy-health .sy-metric{display:flex;gap:15px;align-items:center;padding:16px 21px;text-align:left}
+#sy-health .sy-metric:hover{border-color:#a6c2e6}
+#sy-health .sy-metric[aria-pressed=true]{border-color:var(--tone);box-shadow:inset 0 0 0 0.5px var(--tone)}
+#sy-health .sy-symbol{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:11px;color:var(--tone);background:var(--tint)}
+#sy-health .sy-label{color:var(--muted);font-size:13px}
+#sy-health .sy-metric strong{display:block;color:var(--ink);font-size:27px;font-weight:600;line-height:1.12;margin-top:3px}
+#sy-health .sy-bar{padding:0 19px;min-height:60px}
+#sy-health .sy-groups{display:flex;align-items:center;gap:24px;flex-wrap:wrap;row-gap:1px}
+#sy-health .sy-groups button{color:#435670;height:59px;border-bottom:2px solid transparent;padding-top:2px}
+#sy-health .sy-groups button:hover,#sy-health .sy-groups button[aria-pressed=true]{color:var(--blue)}
+#sy-health .sy-groups button[aria-pressed=true]{font-weight:600;border-color:var(--blue)}
+#sy-health .sy-search{border:1px solid #d5deea;border-radius:4px;padding:0 10px;height:32px;color:#77879d;width:222px;max-width:100%}
+#sy-health .sy-search:focus-within{border-color:var(--blue)}
+#sy-health .sy-search input{appearance:none;border:0;outline:none;width:100%;min-width:0;background:transparent;color:var(--ink);font-size:13px}
+#sy-health .sy-search input::placeholder{color:#748398}
+#sy-health table{width:100%;border-collapse:separate;border-spacing:0;line-height:1.5;text-align:left}
+#sy-health th,#sy-health td{padding:11px 18px;font-size:13px;color:#3d5069;border-bottom:1px solid #edf1f6}
+#sy-health thead th{padding:11px 18px;color:#53657f;background:#f6f8fc;position:sticky;top:-22px;z-index:1;white-space:nowrap;font-weight:500;box-shadow:0 1px 0 #e4e9f1}
+#sy-health th:first-child{width:25%}
+#sy-health th:nth-child(2){width:14%}
+#sy-health th:nth-child(3){width:11%}
+#sy-health th:nth-child(5){width:15%}
+#sy-health th:last-child{width:86px}
+#sy-health .sy-line th{font-weight:400;overflow-wrap:anywhere}
+#sy-health .sy-line b{color:var(--ink);font-weight:550;font-size:14px;display:block}
+#sy-health .sy-line small{font-size:12px;color:#6b7b91}
+#sy-health .sy-line:hover>*{background:#f8fbff}
+#sy-health .sy-line.sy-open>*{background:#f1f7ff}
+#sy-health .sy-result{overflow-wrap:anywhere}
+#sy-health .sy-result small{white-space:nowrap;margin-left:10px}
+#sy-health .sy-badge{display:inline-flex;align-items:center;gap:6px;color:var(--tone);background:var(--tint);font-size:12px;border-radius:20px;padding:3px 10px;white-space:nowrap}
+#sy-health .sy-badge:before{content:"";background:currentColor;border-radius:50%;width:6px;height:6px}
+#sy-health .sy-action{color:var(--blue);gap:4px;white-space:nowrap;font-size:13px}
+#sy-health .sy-action:hover{color:#00489f}
+#sy-health .sy-open .sy-action svg{transform:rotate(180deg)}
+#sy-health .sy-expand td{background:#f8fbff;padding:0}
+#sy-health .sy-details{padding:17px 20px;overflow-wrap:anywhere}
+#sy-health .sy-about{display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:24px}
+#sy-health .sy-about strong{display:block;color:#233c5d;margin-bottom:5px;font-weight:600}
+#sy-health code{font:12px/1.55 ui-monospace,Consolas,monospace;color:#234877;white-space:normal;word-break:break-word}
+#sy-health .sy-units{border-top:1px solid #e0e9f6;padding-top:7px;margin-top:14px}
+#sy-health .sy-units div{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:6px;color:#506682;font-size:12px}
+#sy-health .sy-empty{padding:65px 15px;display:flex;justify-content:center;align-items:center;gap:13px;color:var(--muted)}
+#sy-health footer{padding:14px 18px;color:var(--muted);font-size:12px}
+#sy-health footer strong{font-weight:500}
+@container (max-width:1000px){
+  #sy-health .sy-groups{gap:15px}
+  #sy-health .sy-bar{padding:10px 14px;gap:8px}
+  #sy-health .sy-groups button{height:36px;font-size:13px}
+  #sy-health .sy-metric{padding:13px;gap:12px}
+  #sy-health .sy-search{width:190px}
+  #sy-health th,#sy-health td,#sy-health thead th{padding-left:12px;padding-right:12px}
+  #sy-health .sy-about{grid-template-columns:1fr;gap:10px}
+  #sy-health .sy-metrics{gap:10px}
+}
+@container (max-width:765px){
+  #sy-health .sy-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #sy-health .sy-head{align-items:flex-start}
+  #sy-health .sy-groups{width:100%;gap:3px 15px}
+  #sy-health .sy-search{width:100%}
+  #sy-health thead{display:none}
+  #sy-health table,#sy-health tbody,#sy-health tr,#sy-health th,#sy-health td{display:block}
+  #sy-health .sy-line{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 15px;gap:8px 14px;border-top:1px solid var(--edge)}
+  #sy-health .sy-line th,#sy-health .sy-line td{padding:0;border-bottom:0;width:auto}
+  #sy-health .sy-line td:nth-child(3){grid-column:2;grid-row:1}
+  #sy-health .sy-line td:nth-child(2){font-size:12px;color:var(--muted)}
+  #sy-health .sy-line td:nth-child(4){grid-column:1/-1}
+  #sy-health .sy-line td:nth-child(5){grid-row:2;grid-column:2;text-align:right;font-size:12px}
+  #sy-health .sy-line td:nth-child(5)::before{content:"已激活 "}
+  #sy-health .sy-line.sy-open,#sy-health .sy-line.sy-open>*{background:#f1f7ff}
+  #sy-health .sy-line:hover>*{background:transparent}
+  #sy-health .sy-action{padding:4px 0}
+  #sy-health .sy-source span{width:100%;padding:0;margin:6px 0;border:none}
+}
+@media (max-width:880px){
+  #sy-health{padding:16px}
+  #sy-health thead th{top:-16px}
+}

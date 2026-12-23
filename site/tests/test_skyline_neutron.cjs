@@ -84,6 +84,19 @@ function visit(item) {
 }
 menu.originMenu.forEach(visit);
 assert.equal(routes.get('baremetalNodeAdmin'),'/compute/baremetal-node-admin');
+// Check the actual route table for a direct visit, including the catch-all order.
+const healthItem=menu.originMenu.find(item=>item.key==='systemHealthAdmin');
+assert.equal(healthItem.name,'系统健康');
+assert.equal(healthItem.level,0);
+assert.equal(healthItem.hasChildren,false);
+assert.equal(healthItem.path,'/base/system-health-admin');
+const baseRoutes=load(2004).default.find(group=>group.path==='/base').routes;
+const healthRoute=baseRoutes.find(item=>item.path===healthItem.path||item.path==='*');
+assert.equal(healthRoute.path,healthItem.path);
+assert.equal(healthRoute.exact,true);
+assert.equal(typeof healthRoute.component,'function');
+assert.notEqual(healthRoute.component,baseRoutes.find(item=>item.path==='/base/overview-admin').component);
+assert(body.includes('this.isAdminPage&&!this.hasAdminPageRole&&(window.location.href="/base/overview")'));
 assert.equal(routes.get('overviewAdmin'),'/base/overview-admin');
 for (const [k,v] of Object.entries({network:'networks',router:'router',port:'port',fip:'floatingip',securityGroup:'security-group'})) {
   assert.equal(routes.get(k),'/network/'+v);
@@ -94,29 +107,36 @@ menu.hasAdminPageRole = false;
 assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['/network']);
 menu.hasAdminPageRole = true;
 delete menu.rootStore.endpoints.neutron;
-assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['overviewAdmin','computeAdmin','/identity']);
+assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['overviewAdmin','computeAdmin','/identity','systemHealthAdmin']);
 const endpoints=menu.rootStore.endpoints;
 endpoints.neutron='test';
 endpoints.nova='test';
 assert(!menu.originMenu.some(item=>item.key==='compute'), 'Glance unavailable');
+const section=key=>menu.originMenu.find(item=>item.key===key);
+assert.equal(section('computeAdmin').name,'基础设施');
+assert.deepEqual(normalized(section('computeAdmin').children.map(item=>item.name)),['物理服务器']);
 endpoints.glance='test';
 routes.clear();
 menu.originMenu.forEach(visit);
 assert.notEqual(routes.get('compute'),routes.get('computeAdmin'));
-// The menu doubles as a route registry. Hiding the two sections must leave
-// their children reachable by URL and preserve project/admin policy checks.
+// Sidebar choices must leave all authorized deep links registered.
 const showVM = process.env.SKYLINE_VM_NAV_ENABLED === '1';
+const showECS = (process.env.SKYLINE_ECS_SIDEBAR_ENABLED ?? process.env.SKYLINE_VM_NAV_ENABLED ?? '1') === '1';
+const vmKeys = [...(showECS ? ['compute'] : []), ...(showVM ? ['vmCatalog'] : [])];
 const sidebarKeys=()=>normalized(menu.originMenu.filter(item=>!item.sidebarHidden).map(item=>item.key));
-assert.deepEqual(sidebarKeys(),showVM ?
-  ['overviewAdmin','computeAdmin','compute','vmCatalog','/network','/identity'] :
-  ['overviewAdmin','computeAdmin','/network','/identity']);
+assert.deepEqual(sidebarKeys(),['overviewAdmin','computeAdmin',...vmKeys,'/network','/identity','systemHealthAdmin']);
 assert(bundles.base.includes('(D(0),D(201).Link,'+showVM+')},t="/base"'));
 const visibleKeys=key=>normalized(menu.originMenu.find(group=>group.key===key).children
-  .filter(item=>!item.sidebarAlias).map(item=>item.key));
+  .filter(item=>!item.sidebarAlias&&!item.sidebarHidden).map(item=>item.key));
 assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),
-  ['overviewAdmin','computeAdmin','compute','vmCatalog','/network','/identity']);
-assert.deepEqual(visibleKeys('computeAdmin'),['baremetalNodeAdmin']);
-assert.deepEqual(visibleKeys('compute'),['instanceAdmin','keypair','serverGroup','hypervisorAdmin','aggregateAdmin']);
+  ['overviewAdmin','computeAdmin','compute','vmCatalog','/network','/identity','systemHealthAdmin']);
+assert.deepEqual(visibleKeys('computeAdmin'),showECS ?
+  ['baremetalNodeAdmin','hypervisorAdmin','aggregateAdmin'] : ['baremetalNodeAdmin']);
+assert.deepEqual(normalized(section('computeAdmin').children.map(item=>item.name)),
+  ['物理服务器','计算节点','主机聚合']);
+assert.equal(section('compute').name,'计算服务');
+assert.deepEqual(visibleKeys('compute'),['instanceAdmin','keypair','serverGroup']);
+assert.equal(section('compute').children.find(item=>item.key==='instanceAdmin').name,'云主机 ECS');
 assert.deepEqual(visibleKeys('vmCatalog'),['imageAdmin','flavorAdmin','instanceSnapshotAdmin']);
 assert.deepEqual(visibleKeys('/network'),['network','securityGroup','router','fip','port','networkTopo','networkAdmin']);
 const scopeLinks=menu.originMenu.flatMap(group=>(group.children||[]).filter(item=>item.sidebarAlias));
@@ -150,15 +170,16 @@ menu.isAdminPage=false;
 assert(menu.originMenu.some(item=>item.key==='computeAdmin'), 'admin can navigate back');
 menu.hasAdminPageRole=false;
 assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['compute','vmCatalog','/network']);
-assert.deepEqual(sidebarKeys(),showVM ? ['compute','vmCatalog','/network'] : ['/network']);
+assert.deepEqual(sidebarKeys(),[...vmKeys,'/network']);
 assert.deepEqual(visibleKeys('compute'),['instance','keypair','serverGroup']);
+assert.equal(section('compute').children.find(item=>item.key==='instance').name,'云主机 ECS');
 assert.deepEqual(visibleKeys('vmCatalog'),['image','flavor','instanceSnapshot']);
 assert.deepEqual(visibleKeys('/network'),['network','securityGroup','router','fip','port','networkTopo']);
 assert(!menu.originMenu.some(group=>group.children?.some(item=>item.scopeLink)));
 routes.clear();
 menu.originMenu.forEach(visit);
 assert(routes.has('instanceCreate'));
-for(const key of ['baremetalNodeAdmin','flavorCreateAdmin','instanceAdmin','/identity','networkAdmin'])
+for(const key of ['computeAdmin','baremetalNodeAdmin','hypervisorAdmin','aggregateAdmin','flavorCreateAdmin','instanceAdmin','/identity','networkAdmin','systemHealthAdmin'])
   assert(!routes.has(key));
 console.log('PASS: bundle syntax + gzip, project and admin routes, missing-service fallback, Nova and standalone Ironic');
 const {CreateNetwork} = load(1570);

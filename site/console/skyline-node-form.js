@@ -35,7 +35,7 @@ class z extends r(0).Component {
   }
 
   get name() {
-    return this.isEdit ? '编辑裸机节点' : '登记裸机节点';
+    return this.isEdit ? '编辑物理服务器' : '登记物理服务器';
   }
 
   get listUrl() {

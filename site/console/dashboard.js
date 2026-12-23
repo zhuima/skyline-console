@@ -8,12 +8,12 @@ function createDashboard(React,Link,vmNavigation=false) {
      'verifying','rescuing','servicing','deleting','service wait'].includes(n.provision_state));
   const alert=n=>['critical','warning','warn'].includes(String(n.health).toLowerCase());
   const criteria={
-    all:['裸机总数','server',()=>true],
+    all:['物理服务器总数','server',()=>true],
     on:['已开机','power',n=>n.power_state==='power on'],
     busy:['执行任务中','activity',isBusy],
     alert:['硬件告警','warning',alert],
   };
-  const labels={manageable:'可管理',available:'可部署',enroll:'已登记',active:'已部署',
+  const labels={manageable:'可管理',available:'Ironic 可用',enroll:'已登记',active:'Ironic 已部署',
     verifying:'验证中',inspecting:'巡检中','inspect wait':'等待 IPA','inspect failed':'巡检失败',
     'deploy failed':'部署失败',deploying:'部署中','wait call-back':'等待回连',
     'clean failed':'清理失败',cleaning:'清理中',deleting:'卸载中',error:'异常'};
@@ -190,9 +190,9 @@ function createDashboard(React,Link,vmNavigation=false) {
           },'带外管理'):null,
           btn('日志',()=>logs(nodename(n)),{className:'dh-link','aria-label':nodename(n)+' 运行日志'}))));
       return h('section',{className:'dh-card dh-nodes'},
-        head('节点状态',safeLink('全部节点',listPath,'bm-home-nodes')),
+        head('物理服务器状态',safeLink('全部物理服务器',listPath,'bm-home-nodes')),
         h('div',{className:'dh-table-wrap'},h('table',null,
-          h('thead',null,h('tr',null,['节点 / 型号与 SN','电源','配置状态','整机健康（BMC）','操作'].map(key=>h('th',{key},key)))),
+          h('thead',null,h('tr',null,['节点 / 型号与 SN','电源','装机状态','整机健康（BMC）','操作'].map(key=>h('th',{key},key)))),
           h('tbody',null,filtered.slice(page*5,page*5+5).map(row)))),
         filtered.length===0?h('div',{className:'dh-empty'},!nodes?(this.state.pending?'正在读取节点…':'节点数据不可用'):
           this.state.filter==='busy'?'当前没有进行中的任务':this.state.filter==='all'?'还没有已登记的节点':'没有符合条件的节点'):null,
@@ -252,23 +252,26 @@ function createDashboard(React,Link,vmNavigation=false) {
     capacitySummary(){
       const {capacity:c,nodes,hasNova}=this.state;
       if(!hasNova && !nodes)return null;
-      const available=nodes?.filter(n=>n.provision_state==='available'&&!n.maintenance&&!isBusy(n));
+      // Count the Ironic state only. It carries no guarantee of deployment readiness.
+      const available=nodes?.filter(n=>n.provision_state==='available');
+      const held=available?.filter(n=>n.maintenance||isBusy(n)).length;
       const alerts=available?.filter(alert).length;
       const fmt=window.siteVmCapacity?.fmt||String;
       const free=c?.free;
       const pending=c===undefined?'读取中…':'未获取到余量';
       const link=(text,to)=>h(Link,{to},text);
-      const note=available?.length===0?'暂无空闲整机，不能新增裸机交付':alerts?alerts+' 台有硬件告警，交付前请核查':'可部署状态，不含维护或执行任务的设备';
-      const bareMetal=h('div',null,link('裸金属服务器',listPath),
-        h('strong',null,available?'可部署 '+available.length+' 台':'读取中…'),
-        h('small',{className:alerts||available?.length===0?'c-warn':''},note));
+      const flags=[held&&held+' 台维护或执行任务中',alerts&&alerts+' 台有硬件告警'].filter(Boolean);
+      const bareMetal=h('div',null,h(Link,{to:listPath,title:'基础设施 → 物理服务器'},'物理服务器'),
+        h('strong',null,available?'Ironic 可用状态 '+available.length+' 台':'读取中…'),
+        flags.length?h('small',{className:'c-warn'},flags.join(' · ')):null,
+        h('small',null,'仅统计状态，未核验网口和业务占用，不保证可交付。'));
       const network=this.state.hasNetwork?h('div',{className:'dh-hubs'},
         link('VPC 网络与子网','/network/networks'),link('安全组','/network/security-group')):null;
-      if(!hasNova)return h('section',{className:'dh-capacity dh-bare-capacity','aria-label':'裸机可部署数量'},
+      if(!hasNova)return h('section',{className:'dh-capacity dh-bare-capacity','aria-label':'物理服务器 Ironic 状态统计'},
         bareMetal,network);
-      return h('section',{className:'dh-capacity','aria-label':'计算资源余量'},
+      return h('section',{className:'dh-capacity','aria-label':'物理服务器状态与虚拟化资源余量'},
         bareMetal,
-        h('div',null,link('虚拟化宿主机','/compute/hypervisors-admin'),
+        h('div',null,link('计算节点','/compute/hypervisors-admin'),
           h('strong',null,free?(c.hosts?free[0]+' vCPU · '+fmt(free[1],1024)+' GiB 内存':'暂无匹配的宿主机'):pending),
           h('small',null,free?(c.hosts?'可用 '+c.hosts+' 台 · 本地盘剩余 '+free[2]+' GiB':'请检查计算服务和 '+c.flavor+' 所需资源'):'以 Placement 库存为准')),
         h('div',null,h('span',null,'项目配额余量'+(c?.project?' · '+c.project:'')),
@@ -283,13 +286,13 @@ function createDashboard(React,Link,vmNavigation=false) {
       // Keep localized counters in their own elements. Translator tools may
       // replace plain text nodes next to a unit or a numerator during loading.
       return h('main',{id:'bm-dashboard',lang:'zh-CN',translate:'no',className:'notranslate'},
-        h('div',{className:'dh-toolbar'},h('h1',null,this.state.hasNova?'计算资源概览':'裸机概览'),
+        h('div',{className:'dh-toolbar'},h('h1',null,this.state.hasNova?'计算资源概览':'物理服务器概览'),
           h('div',{className:'dh-actions'},
             h('span',{className:'dh-note','aria-live':'polite'},stamp?'更新于 '+timeStr(stamp):pending?'正在更新…':'暂无快照'),
             btn(icon('refresh',17),this.reload,{className:'dh-refresh',disabled:pending,'aria-label':'刷新概览',title:'立即刷新 · 每 30 秒自动更新'}),
             btn([h('span',{key:'glyph'},icon('log',16)),h('span',{key:'txt'},'运行日志')],()=>logs(),
                 {id:'bm-home-logs',className:'dh-openlogs','aria-haspopup':'dialog'}),
-            this.state.hasNova?h(Link,{to:'/compute/instance',className:'dh-vm-list'},'云主机列表'):null,
+            this.state.hasNova?h(Link,{to:'/compute/instance-admin',className:'dh-vm-list',title:'计算服务 → 云主机 ECS'},'云主机 ECS'):null,
             this.state.hasNova&&this.state.canCreateVM?h(Link,{to:'/compute/instance/create',className:'dh-vm-create'},'创建云主机'):null)),
         error?h('div',{className:'dh-notice',role:'alert'},error,expired?h('a',{href:'/auth/login'},'前往登录'):null):null,
         this.capacitySummary(),this.metrics(nodes),

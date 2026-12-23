@@ -30,11 +30,22 @@ async function check(show, glance, expected) {
   assert.equal(component.state.error,'');
   assert.equal(queries,Number(expected));
   const rendered=JSON.stringify(component.render());
-  for(const text of ['云主机列表','创建云主机','镜像模板','资源规格','虚拟化宿主机','项目配额余量']){
+  for(const text of ['云主机 ECS','计算服务 → 云主机 ECS','/compute/instance-admin','创建云主机','镜像模板','资源规格','计算节点','项目配额余量']){
     assert.equal(rendered.includes(text),expected,text);
   }
-  for(const text of ['可部署 0 台','裸金属服务器','运行日志','VPC 网络与子网','安全组']){
+  for(const text of ['Ironic 可用状态 0 台','基础设施 → 物理服务器','未核验网口和业务占用','不保证可交付','运行日志','VPC 网络与子网','安全组']){
     assert(rendered.includes(text),text);
+  }
+  assert(!/暂无空闲整机|可部署 [0-9]+ 台/.test(rendered));
+  component.state.nodes=[
+    {uuid:'n1',provision_state:'active'},
+    {uuid:'n2',provision_state:'available',maintenance:true},
+    {uuid:'n3',provision_state:'available',health:'warning'},
+    {uuid:'n4',provision_state:'available',target_power_state:'power on'},
+  ];
+  const present=JSON.stringify(component.render());
+  for(const text of ['Ironic 可用状态 3 台','2 台维护或执行任务中','1 台有硬件告警','Ironic 已部署','未核验网口和业务占用']){
+    assert(present.includes(text),text);
   }
 }
 Promise.all([check(false,true,false),check(true,true,true),check(true,false,false)])
