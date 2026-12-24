@@ -48,6 +48,52 @@ async function check(show, glance, expected) {
     assert(present.includes(text),text);
   }
 }
+function physicalInventory() {
+  const create = vm.runInNewContext(dashboard+'\ncreateDashboard;', {window:{}});
+  const Dashboard=create(React,'a');
+  const component=new Dashboard();
+  const physical={uuid:'real-id',name:'real-nova',power_state:'power on',driver:'ipmi',
+    provision_state:'active',health:'ok',extra:{nova_managed:true,hardware_inventory:{
+      memory_gib:64,processors:[{core_count:12}],drives:[{}]}}};
+  const trial={uuid:'test-id',name:'trial-only',provision_state:'available',target_power_state:'power on',
+    power_state:'power on',health:'critical',extra:{nova_managed:true,virtual_hardware:true}};
+  const byClass={...trial,uuid:'class-id',name:'lab-class-only',resource_class:'BMS_LAB',
+    extra:{nova_managed:true}};
+  const warning={uuid:'second-id',name:'real-standalone',provision_state:'available',health:'warning',
+    extra:{hardware_inventory:{memory_gib:32,processors:[{core_count:4}],drives:[{}]}}};
+  const events=['test-id','lab-class-only','real-id','real-standalone','retired-id']
+    .map(node=>({node,level:'warn',message:'event-'+node}));
+  Object.assign(component.state,{nodes:[physical,trial,byClass,warning],hasLogs:true,events,
+    showWarnings:true,hasBms:true,pending:false});
+  const tree=component.render();
+  const all=JSON.stringify(tree);
+  for(const text of ['real-nova','real-standalone','event-real-id','event-real-standalone',
+    'Ironic 可用状态 1 台','1 台有硬件告警','Nova 纳管真机 1 台','另有 2 台虚拟实验节点',
+    '/compute/baremetal-instance','/compute/baremetal-node-admin/detail/real-id']) {
+    assert(all.includes(text),text);
+  }
+  for(const text of ['trial-only','test-id','lab-class-only','class-id','event-retired-id',
+    '台维护或执行任务中','严重'])assert(!all.includes(text),text);
+  const items=function* (value) {
+    if(Array.isArray(value))for(const item of value)yield* items(item);
+    else if(value?.tag){yield value;yield* items(value.children);}
+  };
+  const values=cls=>Array.from(items(tree)).filter(item=>item.props?.className===cls)
+    .map(item=>item.children[0]);
+  assert.deepEqual(values('dh-count'),['2','1','0','1']);
+  assert.deepEqual(values('dh-denominator'),[' / 2',' / 2',' / 2']);
+  const assets=Array.from(items(tree)).find(item=>item.props?.className==='dh-card dh-assets');
+  assert.deepEqual(Array.from(items(assets)).filter(item=>item.tag==='strong')
+    .map(item=>item.children[0]),['16','96','2']);
+  component.state.nodes=[trial,byClass];
+  const empty=JSON.stringify(component.render());
+  assert(empty.includes('Nova 纳管真机 0 台'));
+  assert(empty.includes('还没有已登记的物理服务器'));
+  assert(empty.includes('Ironic 可用状态 0 台'));
+  assert(!empty.includes('/detail/'));
+  assert(!empty.includes('event-'));
+}
+physicalInventory();
 Promise.all([check(false,true,false),check(true,true,true),check(true,false,false)])
   .then(()=>console.log('PASS: dashboard links, server capacity queries and catalog fallback'))
   .catch(error=>{console.error(error);process.exitCode=1;});

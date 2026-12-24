@@ -8,7 +8,7 @@ function createDashboard(React,Link,vmNavigation=false) {
      'verifying','rescuing','servicing','deleting','service wait'].includes(n.provision_state));
   const alert=n=>['critical','warning','warn'].includes(String(n.health).toLowerCase());
   const criteria={
-    all:['物理服务器总数','server',()=>true],
+    all:['已登记物理机','server',()=>true],
     on:['已开机','power',n=>n.power_state==='power on'],
     busy:['执行任务中','activity',isBusy],
     alert:['硬件告警','warning',alert],
@@ -40,6 +40,7 @@ function createDashboard(React,Link,vmNavigation=false) {
   const logs=name=>window.openBaremetalLogs(name);
   const number=v=>v==null?'—':v.toLocaleString('zh-CN');
   const nodename=n=>n.name||n.uuid;
+  const trial=n=>n.resource_class==='BMS_LAB'||n.extra?.virtual_hardware===true;
   const hw=n=>n.extra?.hardware_inventory||{};
   function stateText(n){
     return n.maintenance?'维护中':labels[n.provision_state]||n.provision_state||'未知';
@@ -72,7 +73,7 @@ function createDashboard(React,Link,vmNavigation=false) {
     return res.json();
   }
   async function nodeData(options) {
-    const fields='uuid,name,driver,provision_state,power_state,maintenance,health,inspect_interface,target_provision_state,target_power_state,extra';
+    const fields='uuid,name,driver,provision_state,power_state,maintenance,health,inspect_interface,target_provision_state,target_power_state,extra,resource_class';
     const rows=[];
     let cursor='';
     for(let page=0;page<100;page++){
@@ -122,7 +123,7 @@ function createDashboard(React,Link,vmNavigation=false) {
           const ready=capacity=>{if(this.running&&this.capacitySequence===seq)this.setState({capacity});};
           window.siteVmCapacity.overview(profile).then(ready,()=>ready(null));
         }
-        if(this.running)this.setState({hasNova,hasNetwork:!!profile.endpoints?.neutron,
+        if(this.running)this.setState({hasNova,hasBms:!!(profile.endpoints?.nova&&profile.endpoints?.glance),hasNetwork:!!profile.endpoints?.neutron,
           canCreateVM:profile.roles?.some(role=>['admin','manager','member'].includes(role.name))});
         // The node list is authoritative for all four counters. Event enrichment
         // must never hold the node table and counters behind a slow log request.
@@ -184,7 +185,7 @@ function createDashboard(React,Link,vmNavigation=false) {
         h('td',null,dot(stateText(n),/failed|error/.test(n.provision_state)?'bad':isBusy(n)?'warn':'blue')),
         h('td',null,health(n)),
         h('td',null,h('div',{style:{display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12,whiteSpace:'nowrap'}},
-          ['redfish','ipmi'].includes(n.driver)?h(Link,{
+          n.extra?.nova_managed?h(Link,{to:'/compute/baremetal-instance',className:'dh-link'},'裸金属实例'):['redfish','ipmi'].includes(n.driver)?h(Link,{
             to:listPath+'/detail/'+encodeURIComponent(n.uuid),className:'dh-link dh-bmc',
             title:nodename(n)+' · 带外电源、引导设备和硬件诊断'
           },'带外管理'):null,
@@ -195,7 +196,7 @@ function createDashboard(React,Link,vmNavigation=false) {
           h('thead',null,h('tr',null,['节点 / 型号与 SN','电源','装机状态','整机健康（BMC）','操作'].map(key=>h('th',{key},key)))),
           h('tbody',null,filtered.slice(page*5,page*5+5).map(row)))),
         filtered.length===0?h('div',{className:'dh-empty'},!nodes?(this.state.pending?'正在读取节点…':'节点数据不可用'):
-          this.state.filter==='busy'?'当前没有进行中的任务':this.state.filter==='all'?'还没有已登记的节点':'没有符合条件的节点'):null,
+          this.state.filter==='busy'?'当前没有进行中的任务':this.state.filter==='all'?'还没有已登记的物理服务器':'没有符合条件的节点'):null,
         max>0?h('div',{className:'dh-pages'},btn('上一页',()=>this.setState({page:page-1}),{disabled:page===0}),
           (page+1)+' / '+(max+1),btn('下一页',()=>this.setState({page:page+1}),{disabled:page===max})):null);
     }
@@ -207,7 +208,7 @@ function createDashboard(React,Link,vmNavigation=false) {
         ['已配置带外巡检',n=>['redfish-summary','redfish'].includes(n.inspect_interface),'#07977e'],
       ];
       return h('section',{className:'dh-card dh-coverage'},
-        head('装机配置',h('span',{className:'dh-note'},'按节点统计')),
+        head('装机配置',h('span',{className:'dh-note'},'按物理服务器统计')),
         h('div',{className:'dh-bars'},stats.map(([label,check,color],i)=>{
           const known=nodes && (i!==1 || nodes.every(n=>typeof n.image==='boolean'));
           const count=known?nodes.filter(check).length:null;
@@ -227,16 +228,18 @@ function createDashboard(React,Link,vmNavigation=false) {
       const ram=sum(n=>n.memory_gib);
       const disks=sum(n=>n.drives?.length);
       return h('section',{className:'dh-card dh-assets'},
-        head('硬件资源',h('span',{className:'dh-note'},'资产快照')),
+        head('硬件资源',h('span',{className:'dh-note'},'物理服务器快照')),
         h('div',{className:'dh-resources'},[
           ['cpu','CPU 物理核',cpus,'核'],['mem','内存容量',ram,'GiB'],['disk','磁盘记录',disks,'块']
         ].map(([glyph,title,value,unit])=>h('div',{className:'dh-resource',key:title},
           h('span',{className:'dh-resource-label'},icon(glyph,20),title),
           h('span',null,h('strong',null,number(value)),h('small',null,unit))))));
     }
-    recent(){
+    recent(nodes){
       const {events,showWarnings,hasLogs}=this.state;
-      const visible=events.filter(e=>!showWarnings || e.level!=='info').slice(0,5);
+      // Log snapshots may lag behind the current inventory, including during a refresh.
+      const ids=new Set((nodes||[]).flatMap(n=>[n.uuid,nodename(n)]).filter(Boolean));
+      const visible=events.filter(e=>ids.has(e.node)&&(!showWarnings||e.level!=='info')).slice(0,5);
       return h('section',{className:'dh-card dh-events'},head('最近动态',
         h('div',{className:'dh-tabs'},[false,true].map(alertOnly=>btn(alertOnly?'异常':'全部',
           ()=>this.setState({showWarnings:alertOnly}),{key:String(alertOnly),'aria-pressed':showWarnings===alertOnly})))),
@@ -247,10 +250,10 @@ function createDashboard(React,Link,vmNavigation=false) {
         ],()=>logs(e.node),{key:e.time+'-'+i,className:'dh-record '+e.level,title:'查看节点日志'}))),
         !visible.length?h('div',{className:'dh-empty'},this.state.pending?'正在读取…':!hasLogs?'运行日志暂不可用':
           (showWarnings?'近 24 小时没有节点异常记录':'近 24 小时没有节点动态')):null,
-        h('div',{className:'dh-note dh-legend'},'近 24 小时 · Ironic 节点事件 · 北京时间'));
+        h('div',{className:'dh-note dh-legend'},'近 24 小时 · 物理服务器事件 · 北京时间'));
     }
-    capacitySummary(){
-      const {capacity:c,nodes,hasNova}=this.state;
+    capacitySummary(nodes){
+      const {capacity:c,hasNova}=this.state;
       if(!hasNova && !nodes)return null;
       // Count the Ironic state only. It carries no guarantee of deployment readiness.
       const available=nodes?.filter(n=>n.provision_state==='available');
@@ -265,10 +268,15 @@ function createDashboard(React,Link,vmNavigation=false) {
         h('strong',null,available?'Ironic 可用状态 '+available.length+' 台':'读取中…'),
         flags.length?h('small',{className:'c-warn'},flags.join(' · ')):null,
         h('small',null,'仅统计状态，未核验网口和业务占用，不保证可交付。'));
+      const managed=nodes?.filter(n=>n.extra?.nova_managed===true);
+      const lab=this.state.nodes?.filter(n=>trial(n)&&n.extra?.nova_managed===true).length;
+      const bms=this.state.hasBms?h('div',null,link('裸金属实例 BMS','/compute/baremetal-instance'),
+        h('strong',null,managed?'Nova 纳管真机 '+managed.length+' 台':'读取中…'),
+        h('small',null,(lab?'另有 '+lab+' 台虚拟实验节点 · ':'')+'可用库存请按规格查询')):null;
       const network=this.state.hasNetwork?h('div',{className:'dh-hubs'},
         link('VPC 网络与子网','/network/networks'),link('安全组','/network/security-group')):null;
       if(!hasNova)return h('section',{className:'dh-capacity dh-bare-capacity','aria-label':'物理服务器 Ironic 状态统计'},
-        bareMetal,network);
+        bareMetal,bms,network);
       return h('section',{className:'dh-capacity','aria-label':'物理服务器状态与虚拟化资源余量'},
         bareMetal,
         h('div',null,link('计算节点','/compute/hypervisors-admin'),
@@ -282,7 +290,10 @@ function createDashboard(React,Link,vmNavigation=false) {
           network));
     }
     render(){
-      const {nodes,stamp,pending,error,expired}=this.state;
+      const {stamp,pending,error,expired}=this.state;
+      // Real servers can be Nova-managed too. Scope all host widgets before
+      // computing totals, pagination, alerts and links, even before logs load.
+      const nodes=this.state.nodes?.filter(n=>!trial(n));
       // Keep localized counters in their own elements. Translator tools may
       // replace plain text nodes next to a unit or a numerator during loading.
       return h('main',{id:'bm-dashboard',lang:'zh-CN',translate:'no',className:'notranslate'},
@@ -295,8 +306,8 @@ function createDashboard(React,Link,vmNavigation=false) {
             this.state.hasNova?h(Link,{to:'/compute/instance-admin',className:'dh-vm-list',title:'计算服务 → 云主机 ECS'},'云主机 ECS'):null,
             this.state.hasNova&&this.state.canCreateVM?h(Link,{to:'/compute/instance/create',className:'dh-vm-create'},'创建云主机'):null)),
         error?h('div',{className:'dh-notice',role:'alert'},error,expired?h('a',{href:'/auth/login'},'前往登录'):null):null,
-        this.capacitySummary(),this.metrics(nodes),
-        h('div',{className:'dh-grid'},this.nodeTable(nodes),this.progress(nodes),this.recent(),this.hardware(nodes)));
+        this.capacitySummary(nodes),this.metrics(nodes),
+        h('div',{className:'dh-grid'},this.nodeTable(nodes),this.progress(nodes),this.recent(nodes),this.hardware(nodes)));
     }
   };
 }

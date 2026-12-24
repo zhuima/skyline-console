@@ -105,7 +105,9 @@ get originMenu(){
         if(hasCompute){
             const vm=(key,name,preferAdmin=true)=>paired(
                 leaf(projectCompute,key,name),adminUI&&leaf(adminCompute,key+"Admin",name),preferAdmin);
-            const guests=[...vm("instance","云主机 ECS"),leaf(projectCompute,"keypair","SSH 密钥对"),
+            const guests=[...vm("instance","云主机 ECS"),
+                {key:"baremetalInstance",path:"/compute/baremetal-instance",name:"裸金属实例 BMS",level:1},
+                leaf(projectCompute,"keypair","SSH 密钥对"),
                 ...vm("serverGroup","云主机组",false)];
             sections.push({...projectCompute,sidebarHidden:!showECS,name:"计算服务",children:guests},{
                 ...projectCompute,sidebarHidden:!''' + vm_navigation + ''',key:"vmCatalog",name:"镜像与规格",path:"/compute-catalog",
@@ -198,18 +200,24 @@ configure('base', [
     ('g=e(D(2015)),t="/base"', 'g={default:('+dashboard+')(D(0),D(201).Link,'+vm_navigation+')},t="/base"'),
 ])
 (target/'baremetal-dashboard.css').write_bytes(b'\n'.join((root/file).read_bytes() for file in
-    ('dashboard.css','skyline-power-history.css','skyline-help.css','nova-actions.css','guest-login.css','network-site.css','vm-capacity.css','system-health.css','physical-servers.css')))
+    ('dashboard.css','skyline-power-history.css','skyline-help.css','nova-actions.css','guest-login.css','network-site.css','vm-capacity.css','system-health.css','physical-servers.css','bms.css')))
 
 
 # Follow the authenticated service catalog. Keep stock policy checks.
 configure('common', [
+    # Explicitly keep whole-machine flavors and opt-in images out of ECS.
+    ('a.isBareMetalFlavor=e=>{var{extra_specs:t={}}=e.originData||e||{};return z(t[":architecture"])||"required"===t["trait:CUSTOM_GOLD"]};',
+     'a.isBareMetalFlavor=e=>{var{extra_specs:t={}}=e.originData||e||{};return z(t[":architecture"])||"required"===t["trait:CUSTOM_GOLD"]||'
+     '(Object.keys(t).some(k=>k.startsWith("resources:CUSTOM_")&&String(t[k])==="1")&&["VCPU","MEMORY_MB","DISK_GB"].every(k=>String(t["resources:"+k])==="0"))};'),
+    ('(t=>!!(0,M.canImageCreateInstance)(t)&&(e?(0,M.getImageOS)(t)===e:t))',
+     '(t=>String(t?.bms_image??t?.originData?.bms_image).toLowerCase()!=="true"&&!!(0,M.canImageCreateInstance)(t)&&(e?(0,M.getImageOS)(t)===e:t))'),
     ('renderExtra(){return null}renderFooterLeft(){var{data:e}=this.state,{count:a=1,source:{value:r}={}}=e,',
      'renderExtra(){return window.siteVmCapacity?.hint(R.default,this.state.data,this.enableCinder,this.props.rootStore?.projectName)||null}renderFooterLeft(){var{data:e}=this.state,{count:a=1,source:{value:r}={}}=e,'),
     # The same columns appear in the catalog and the flavor picker.
     ('{title:t("Internal Network Bandwidth(Gbps)"),dataIndex:"quota:vif_outbound_average",',
      '{title:"系统盘 (GiB)",dataIndex:"disk",isHideable:!0,render:v=>v===0?"随镜像":v??"—"},'
      '{title:t("Internal Network Bandwidth(Gbps)"),dataIndex:"quota:vif_outbound_average",'),
-    # Nova runs libvirt only. Standalone Ironic has its own provisioning actions.
+    # Keep the upstream Cinder-dependent Ironic wizard hidden. BMS has its own route.
     ('a.canCreateIronicByEndpoint=()=>(0,I.ironicOriginEndpoint)();',
      'a.canCreateIronicByEndpoint=()=>false;'),
     # The 8.0.0 wizard already supports imageRef but unconditionally fetches
@@ -222,6 +230,10 @@ configure('common', [
     # their table layout intact.
     ('{title:t("Action"),key:"operation",width:150,render:',
      '{title:t("Action"),key:"operation",className:this.itemActions.firstAction?.prototype?.renderNovaActions?"sl-row-actions sl-vm-ops":"sl-row-actions",width:this.itemActions.firstAction?.prototype?.renderNovaActions?(window.siteWebSSHEnabled===true?"clamp(236px,17vw,282px)":"clamp(174px,13.2vw,220px)"):150,render:'),
+    ('render:(e,t,a)=>L.default.createElement(X.default,{isAdminPage:s,actions:this.itemActions,',
+     'render:(e,t,a)=>t?.uuid&&t.provision_state&&t.extra?.nova_managed===true?'
+     'L.default.createElement("a",{href:"/compute/baremetal-instance",title:"由 Nova 统一管理"},"裸金属实例 →"):'
+     'L.default.createElement(X.default,{isAdminPage:s,actions:this.itemActions,'),
     # Hold the port selection until Neutron has returned router interfaces.
     ('this.portStore=new T.PortStore,D.getCanReachSubnetIdsWithRouterIdInComponent.call(this,',
      'this.portStore=new T.PortStore,this.fipReachability=D.getCanReachSubnetIdsWithRouterIdInComponent.call(this,'),
@@ -345,7 +357,18 @@ def safe_fields(title):
     return original, replacement
 
 nova_action=(root/'nova-actions.js').read_text()
+bms_page=(root/'bms.js').read_text().strip()
+bms_api=(root/'bms-api.js').read_text().strip()
 configure('compute', [
+    ('{path:"".concat(P,"/ironic-instance/create"),component:p.default,exact:!0}',
+     '{path:"".concat(P,"/baremetal-instance"),component:('+bms_page+')(a(0),a(201).Link,('+bms_api+')()),exact:!0}'),
+    # Preserve the stock pagination markers while skipping BMS rows in the ECS list.
+    ('class z extends w.default{constructor(){super(...arguments),(0,M.default)(this,"updateFetchParamsByPage"',
+     (root/'ecs-store.js').read_text()+'\nclass z extends w.default{constructor(){super(...arguments),(0,M.default)(this,"updateFetchParamsByPage"'),
+    ('this.store=new C.ServerStore:this.store=C.default,this.downloadStore=new C.ServerStore',
+     'this.store=new C.ServerStore:this.store=new EcsStore,this.downloadStore=new EcsStore'),
+    ('(0,l.default)(this,"policy","baremetal:node:delete"),(0,l.default)(this,"getItemId",(e=>e.uuid)),(0,l.default)(this,"allowedCheckFunc",(()=>!0)),(0,l.default)(this,"onSubmit",(e=>{var{uuid:t}=e;return s.default.delete({id:t})',
+     '(0,l.default)(this,"policy","baremetal:node:delete"),(0,l.default)(this,"getItemId",(e=>e.uuid)),(0,l.default)(this,"allowedCheckFunc",(e=>!e?.extra?.nova_managed)),(0,l.default)(this,"onSubmit",(e=>{var{uuid:t}=e;if(e.extra?.nova_managed)throw Error("请通过裸金属实例入口操作");return s.default.delete({id:t})'),
     # Change only the physical node list. 1.65+ exposes the Ironic lessee field.
     ('var k=(f=class extends C.default{constructor(){super(...arguments),(0,I.default)(this,"bootDevice"',
      fleet_ports+'\nvar k=(f=class extends C.default{constructor(){super(...arguments),(0,I.default)(this,"bootDevice"'),
@@ -358,7 +381,11 @@ configure('compute', [
      'renderHeader(){return fleet.header(this.list)}get tableWidth(){return 1090}'
      'getTableHeight(){return Math.max(212,super.getTableHeight()-(document.getElementById("pf-overview")?.offsetHeight||179)-18)}'
      'constructor(){super(...arguments);this.getColumns=fleet.columns;'),
+    ('init(){this.store=d.default}get policy(){return"baremetal:node:get"}',
+     'init(){const PhysicalStore=physicalStore(r(1225).IronicStore);'
+     'this.store=new PhysicalStore();this.downloadStore=new PhysicalStore()}get policy(){return"baremetal:node:get"}'),
     ('get actionConfigs(){return m.default}get searchFilters(){return[{label:t("Name"),name:"name"},{label:t("Power State")',
+     'getCheckboxProps(node){return {disabled:!!node.extra?.nova_managed,name:node.name}}'
      'get actionConfigs(){return m.default}get searchFilters(){return[{label:"设备名称",name:"name"},{label:"SN",name:"fleetSerial"},{label:t("Power State")'),
     ('(z,"title",t("Create Node"))','(z,"title","登记物理服务器")'),
     ('get title(){return t("Delete Node")}get name(){return t("Delete Node")}get isDanger(){return!0}get buttonText(){return t("Delete")}get actionName(){return t("Delete Node")}',
@@ -409,6 +436,7 @@ configure('compute', [
      'componentDidMount(){super.componentDidMount();this.powerWatch=u.watchNodePower(this)}'
      'componentDidUpdate(prev){super.componentDidUpdate(prev);this.powerWatch?.sync()}'
      'componentWillUnmount(){this.powerWatch?.stop();super.componentWillUnmount?.()}'
+     'renderActions(){return this.detailData?.extra?.nova_managed?r(0).createElement(r(201).Link,{to:"/compute/baremetal-instance"},"由 Nova 管理 · 裸金属实例 →"):super.renderActions()}'
      'get className(){return "bm-node-detail"}get actionConfigs(){return p.default}get detailInfos(){return[{title:t("Node Name")'),
     ('dataIndex:"power_state",valueMap:u.powerState','dataIndex:"power_state",render:(value,node)=>u.powerBadge(value,node,"header")'),
     ('dataIndex:"provision_state",valueMap:u.provisioningState',
@@ -434,7 +462,7 @@ configure('compute', [
      inventory_card+'get leftCards(){return[this.inventoryCard,this.baseInfoCard,this.driverCard,this.bootDeviceCard,'),
     (snippet(1406,'class z extends A.StepAction{','a.Create=z,'),node_form),
     (snippet(3673,'class f extends u.ModalAction{','a.ManageState=f,'),state_form),
-    ('(f,"allowed",(e=>(0,d.canChangeStatus)(e)))','(f,"allowed",(e=>!!transitions[e.provision_state]))'),
+    ('(f,"allowed",(e=>(0,d.canChangeStatus)(e)))','(f,"allowed",(e=>!e.extra?.nova_managed&&!!transitions[e.provision_state]))'),
     ('v=i(a(3684)),g={rowActions:{firstAction:o.default,moreActions:[{action:h.default},{action:s.default},{action:u.default},',node_actions),
     ('"manageable"===e.provision_state&&"ipmi"!==e.driver','["manageable","inspect failed"].includes(e.provision_state)&&e.inspect_interface==="agent"&&e.driver!=="manual-management"&&!e.maintenance'),
     ('get title(){return t("Auto Inspect")}get actionName(){return t("Auto Inspect")}',

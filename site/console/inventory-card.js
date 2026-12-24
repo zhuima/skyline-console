@@ -13,7 +13,7 @@ get bmcCard() {
   if(typeof endpoint==='string' && endpoint.trim()){
     try { host=new URL(endpoint.includes('://')?endpoint:'https://'+endpoint).host; } catch (_) {}
   }
-  const canLaunch=this.isAdminPage && driver==='redfish' && host && /^[a-f0-9-]{36}$/.test(node.uuid);
+  const canLaunch=!node.extra?.nova_managed && this.isAdminPage && driver==='redfish' && host && /^[a-f0-9-]{36}$/.test(node.uuid);
   const button=canLaunch?create('a',{
     className:'ant-btn ant-btn-default bm-console-link',href:'/_skyline/bmc/'+node.uuid,
     target:'_blank',rel:'noopener',title:'打开带外控制台 · '+host+'（新标签页自动登录）',
@@ -23,12 +23,13 @@ get bmcCard() {
       focusable:'false','aria-hidden':true},
     create('path',{d:'M6 3H3.5A1.5 1.5 0 0 0 2 4.5v8A1.5 1.5 0 0 0 3.5 14h8a1.5 1.5 0 0 0 1.5-1.5V10M9 2h5v5M14 2 7 9'}))):null;
   const entries=[{label:'管理协议',content:driver==='redfish'?'Redfish':'IPMI'}];
+  if(node.resource_class==='BMS_LAB'||node.extra?.virtual_hardware===true)entries.unshift({label:'设备类型',content:'实验虚拟硬件 · 供 Nova / Ironic 流程验证'});
   if(host)entries.push({label:'BMC 地址',content:host,copyable:true});
   const badge=r(1281).powerBadge(node.power_state,node,'bmc');
   entries.push({label:'当前电源',content:node.bmPowerStale
     ? create('span',null,badge,'　状态同步暂时中断，正在重试')
     : badge});
-  if (node.uuid && this.isAdminPage) {
+  if (node.uuid && this.isAdminPage && !node.extra?.nova_managed) {
     // Reuse the stock Skyline action renderer, including per-item permissions,
     // state guards, confirmation modals and refresh. No separate write path.
     const Buttons=r(1249).default;
@@ -43,7 +44,8 @@ get bmcCard() {
     type:'button',className:'ant-btn ant-btn-link ant-btn-sm bm-diag-link',style:{paddingLeft:0},
     onClick:()=>window.openBaremetalLogs(node.name||node.uuid,{hardware:true})
   },'硬件诊断与 BMC 事件')});
-  if(node.provision_state==='available'||node.provision_state==='active'){
+  if(node.extra?.nova_managed){entries.push({label:'系统装机',content:'此节点由 Nova 管理，请从「裸金属实例 BMS」操作。'});}
+  else if(node.provision_state==='available'||node.provision_state==='active'){
     const first=node.provision_state==='available';
     entries.push({label:'系统装机',content:first?'右上角「管理状态」中选择「部署系统 · 写入系统盘」':'右上角「管理状态」中选择「重装系统 · 覆盖系统盘」'});
   }
@@ -82,7 +84,7 @@ get inventoryCard() {
   const hardware = node.extra?.hardware_inventory || {};
   const create = v.default.createElement;
   const {summaryBlockReason,SummaryInspect}=r(1558).default;
-  const showAction=this.isAdminPage && node.uuid && node.driver==='redfish';
+  const showAction=!node.extra?.nova_managed && this.isAdminPage && node.uuid && node.driver==='redfish';
   const blocked=showAction && summaryBlockReason(node);
   const reason=blocked && ['available','active'].includes(node.provision_state) &&
     !node.maintenance && !node.target_power_state && !node.target_provision_state

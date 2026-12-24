@@ -135,7 +135,7 @@ assert.deepEqual(visibleKeys('computeAdmin'),showECS ?
 assert.deepEqual(normalized(section('computeAdmin').children.map(item=>item.name)),
   ['物理服务器','计算节点','主机聚合']);
 assert.equal(section('compute').name,'计算服务');
-assert.deepEqual(visibleKeys('compute'),['instanceAdmin','keypair','serverGroup']);
+assert.deepEqual(visibleKeys('compute'),['instanceAdmin','baremetalInstance','keypair','serverGroup']);
 assert.equal(section('compute').children.find(item=>item.key==='instanceAdmin').name,'云主机 ECS');
 assert.deepEqual(visibleKeys('vmCatalog'),['imageAdmin','flavorAdmin','instanceSnapshotAdmin']);
 assert.deepEqual(visibleKeys('/network'),['network','securityGroup','router','fip','port','networkTopo','networkAdmin']);
@@ -171,7 +171,7 @@ assert(menu.originMenu.some(item=>item.key==='computeAdmin'), 'admin can navigat
 menu.hasAdminPageRole=false;
 assert.deepEqual(normalized(menu.originMenu.map(e=>e.key)),['compute','vmCatalog','/network']);
 assert.deepEqual(sidebarKeys(),[...vmKeys,'/network']);
-assert.deepEqual(visibleKeys('compute'),['instance','keypair','serverGroup']);
+assert.deepEqual(visibleKeys('compute'),['instance','baremetalInstance','keypair','serverGroup']);
 assert.equal(section('compute').children.find(item=>item.key==='instance').name,'云主机 ECS');
 assert.deepEqual(visibleKeys('vmCatalog'),['image','flavor','instanceSnapshot']);
 assert.deepEqual(visibleKeys('/network'),['network','securityGroup','router','fip','port','networkTopo']);
@@ -292,4 +292,46 @@ async function checkTopo() {
   assert.deepEqual(requests,['nova','nova','cinder']);
   console.log('PASS: project VM wizard, local image boot, optional Cinder quotas');
 }
-checkTopo().catch(err=>{console.error(err);process.exitCode=1;});
+// Load the actual compiled Ironic list and test its page-local store.
+async function checkPhysicalScope(){
+  const view={};
+  const real={uuid:'physical',driver:'ipmi',name:'lab-hardware',pxeCount:0};
+  const nova={uuid:'nova-real',extra:{nova_managed:true},provision_state:'active',pxeCount:1};
+  const vm={uuid:'vm',extra:{virtual_hardware:true},provision_state:'active'};
+  const trial={uuid:'trial',resource_class:'BMS_LAB',pxeCount:0};
+  const mixed=[real,nova,vm,trial];
+  const next='https://invalid.example/ignored';
+  const pages={first:{nodes:[vm],next},vm:{nodes:[real,trial],next},trial:{nodes:[nova]}};
+  class IronicStore {
+    calls=[];
+    async listFetchByClient(params){
+      this.calls.push(params);
+      return pages[params.marker||'first'];
+    }
+  }
+  const deps={...mocked,1194:class{},1225:{IronicStore},201:{Link:'Link'},
+    1271:{default:{Text:'Text'}},0:{createElement:(type,props,...children)=>({type,props,children})}};
+  modules[3672]({},view,id=>deps[id]||{});
+  const list=new view.BareMetalNode();
+  list.init();
+  for(const store of [list.store,list.downloadStore]){
+    assert.deepEqual(normalized(await store.requestList({driver:'filter'})),[real,nova]);
+    assert.deepEqual(normalized(store.calls),[
+      {driver:'filter'},{driver:'filter',marker:'vm'},{driver:'filter',marker:'trial'}]);
+  }
+  assert.equal(IronicStore.prototype.requestList,undefined);
+  assert.equal(list.getCheckboxProps(real).disabled,false);
+  assert.equal(list.getCheckboxProps(nova).disabled,true);
+  list.list={data:mixed};
+  const metrics=list.renderHeader().children[1].children;
+  assert.deepEqual(normalized(metrics.map(m=>m.children[1].children[1].children[0])),[2,1,1]);
+  pages.first={nodes:[vm,trial]};
+  assert.equal((await list.store.requestList({})).length,0);
+  pages.first={nodes:[vm],next};
+  pages.vm=pages.first;
+  await assert.rejects(list.store.requestList({}),/分页异常/);
+  pages.first={nodes:[],next};
+  await assert.rejects(list.store.requestList({}),/分页不完整/);
+  console.log('PASS: physical inventory, export, raw markers, isolated store and real Nova nodes');
+}
+checkTopo().then(checkPhysicalScope).catch(err=>{console.error(err);process.exitCode=1;});
